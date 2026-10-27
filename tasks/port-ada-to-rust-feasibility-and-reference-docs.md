@@ -1,7 +1,10 @@
 # Study Whitaker's WORDS, write reference docs, and assess porting the Ada to Rust (or Python/Go)
 
-**Status:** proposed — needs go-ahead (an **investigation + documentation** task; the deliverable is
-reference docs + a feasibility recommendation, not the port itself)
+**Status:** recommendation DECIDED, superseded by the port task — the maintainer gave go-ahead
+(2026-10-27) to port to **Rust** (library-first C-ABI core + text CLI). The language/scope decision
+this study was to produce is settled, and the architecture/data-format/oracle notes it was to write up
+now live in **`tasks/port-ada-to-rust-core-library-and-cli.md`** (the active work). Leave this doc as
+the record of the options considered; don't re-run the study.
 **Priority:** 6 **Difficulty:** 5
 **Created:** 2026-10-24 (William Emerison Six <billsix@gmail.com>). Requested: "a new clone that I made,
 study the source, make reference documents. I want to convert the ada program to rust, python, or
