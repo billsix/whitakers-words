@@ -1,0 +1,20 @@
+# cbindgen configuration for regenerating include/words.h.
+#   cbindgen --config cbindgen.toml --crate words-core --output include/words.h
+#
+# The committed header is hand-maintained (dependency-free); this config exists so
+# it can be regenerated consistently if the C ABI in src/cabi.rs grows.
+
+language = "C"
+include_guard = "WORDS_CORE_H"
+tab_width = 4
+documentation = true
+style = "type"
+
+[export]
+include = ["Db"]
+
+[parse]
+parse_deps = false
+
+[enum]
+prefix_with_name = true

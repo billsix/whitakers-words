@@ -1,0 +1,11 @@
+[package]
+name = "words-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Latin dictionary + inflectional-morphology engine (port of Whitaker's WORDS)"
+
+[lib]
+# rlib for Rust consumers, cdylib/staticlib for the C ABI (step 9: cbindgen header).
+crate-type = ["rlib", "cdylib", "staticlib"]

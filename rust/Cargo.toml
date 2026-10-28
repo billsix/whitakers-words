@@ -1,0 +1,13 @@
+[workspace]
+resolver = "2"
+members = ["words-core", "words"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "LicenseRef-Whitaker-public-domain"
+repository = "https://github.com/billsix/whitakers-words"
+
+# A Rust reimplementation of Whitaker's WORDS (originally Ada, by Col. William
+# Whitaker). The Ada source and data are released for any use; this port credits
+# Whitaker and mk270 (https://github.com/mk270/whitakers-words).

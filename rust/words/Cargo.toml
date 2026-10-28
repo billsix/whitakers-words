@@ -1,0 +1,14 @@
+[package]
+name = "words"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Text CLI driver for the Whitaker's WORDS Rust port"
+
+[[bin]]
+name = "words"
+path = "src/main.rs"
+
+[dependencies]
+words-core = { path = "../words-core" }

@@ -19,3 +19,8 @@ STEMFILE.LOC
 EWDSFILE.GEN
 STEMLIST.GEN
 src/latin_utils/latin_utils-config.adb
+
+# Rust port build artifacts (Cargo.lock is committed, target/ is not)
+rust/target/
+# Compiled C smoke-test binary (its source + build.sh are committed)
+rust/words-core/examples/c_smoke/smoke

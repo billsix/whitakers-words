@@ -1,7 +1,10 @@
 # Port Whitaker's WORDS (Ada → Rust): a C-ABI core library + a text CLI driver
 
-**Status:** in progress — go-ahead given (maintainer, 2026-10-27); **no Rust written yet**, this doc is
-the cold-start plan + everything learned in the study pass.
+**Status:** in progress — go-ahead given (maintainer, 2026-10-27). **Steps 1–7 done and verified: the
+first milestone is MET** — fixture `05_multusque` is byte-identical to the Ada `bin/words` under the
+exact harness (`diff -Z --strip-trailing-cr`); `20_ius` and `30_qualdupes` pass too (3 of 5). Remaining:
+step 8 (input-normalization polish) and the last two fixtures (`10_aeneid` needs tricks/syncope +
+fuller coverage; `40_english` needs English mode). **Step 9 (C ABI) is done** — see Progress.
 **Priority:** 3 **Difficulty:** 8 (a ~28k-line Latin morphology engine; full byte-parity is multi-session)
 **Created:** 2026-10-27 (William Emerison Six <billsix@gmail.com>)
 **Supersedes the study half of:** `tasks/port-ada-to-rust-feasibility-and-reference-docs.md` (that task's
@@ -148,9 +151,94 @@ Rust **`github.com/cqb13/vocab-vault`** (active Rust Latin dict — study its da
 `prepare-for-api` / `pure-split-lib` branches (library extraction attempts). Reuse approach, not code,
 unless license + fit are clean; the port's architecture (library-first + C ABI + input-norm) is ours.
 
-## Session handoff (state at 2026-10-27 pause)
+## Progress (William Emerison Six <billsix@gmail.com>, 2026-10-28)
 
-- **No Rust code exists yet** — this is the plan only. Next action: step 1 (scaffold `rust/`).
+Workspace lives at `rust/` (gitignored `rust/target/`, `rust/Cargo.lock` committed). Build/test:
+`cd rust && cargo test` (unit + doctests + `words-core/tests/data_files.rs`, which parses the real
+data files at the repo root via `CARGO_MANIFEST_DIR/../..`).
+
+- **Step 1 — scaffold.** `rust/Cargo.toml` workspace; `words-core` lib crate (`crate-type =
+  ["rlib","cdylib","staticlib"]`); `words` bin crate (placeholder `main`). Builds clean.
+- **Step 2 — data model.** `words-core/src/types.rs` (every enum via a `latin_enum!` macro giving a
+  correct-by-construction `Display` = Ada token and `FromStr`; `X`-first + `Default`) and
+  `records.rs` (`Quality`, `InflectionRecord`, dictionary `PartEntry`/`DictionaryEntry`,
+  `ParseRecord`, all the morphology/entry structs). Mirrors the two `.ads` files.
+- **Step 3 — `INFLECTS.LAT` parser** (`data/inflects.rs`): cursor-based, per-POS morph token counts.
+  Parses the real file to **exactly 1797** records (= Ada banner).
+- **Step 4 — `DICTLINE.GEN` parser** (`data/dict.rs`): fixed columns (stems `[0..19]`,`[19..38]`,
+  `[38..57]`,`[57..76]`; POS at byte index 76), per-POS part fields, 5 flag tokens, meaning =
+  remainder (keeps a leading `|`). Parses all **39335** entries with zero errors. MNPC = 1-based index
+  into this `Vec` (file order preserved).
+- **Step 5 — `ADDONS.LAT` + `UNIQUES.LAT` parsers** (`data/addons.rs`, `data/uniques.rs`): structural
+  (kind/text/meaning for addons; headword/meaning for uniques). Counts match the banner (prefix/suffix/
+  tackon = 135/179/29; uniques = 79). **Deferred:** typed parsing of the addon entry-fields line and
+  the unique inflection line (`entry_line` kept verbatim), plus the morphological *application* of
+  prefixes/suffixes — none of that is on the milestone-1 (`05_multusque`) path.
+
+- **Step 6 — engine** (`engine.rs`): `Db` loads the four files and builds a folded-ending index, a
+  folded-stem index (`stem → (entry_idx, key)`), and the enclitic tackon list. `run_inflections`
+  (blank endings + every 1..=7 suffix), `reduce` (the Ada `Reduce_Stem_List` matching: key/POS/decl
+  agreement with the `<=` containment ops and `Eff_Part`/`*_From_Key` helpers, Regular restriction),
+  `order_stems` (MNPC → ending size → `Quality "<"` → dict kind) and `dedup_stems`, plus `analyze`
+  (enclitic `-que`/`-ne`/`-ve`/`-est` via `subtract_tackon`, prepending the tackon). Prefix/suffix
+  application, syncope and `tricks` are NOT ported.
+- **Step 7 — formatter** (`format.rs`): the quality field (fixed 35-col, `Quality_Record_IO.Put`
+  widths), the inflection line (Pearse off, Age/Freq words), `dictionary_form` (the 711-line lemma
+  reconstruction for N/Pron/Adj/Adv/V/Num), the dictionary-form line + `[flags]` + age/freq words, the
+  meaning line (`Trim(Head(Trim_Bar(·),79))`), and the `Cycle_Over_Pa` + `Put_Parse_Details` grouping/
+  merge (identical-inflection blocks print once; same dictionary-form prints once; meanings print on
+  change — reproduces the two-entry `virtus` merge). **Trailing spaces are significant** — diffutils
+  3.12 `-Z` does NOT collapse "trailing spaces" vs none, so the fixed-width lines are emitted un-trimmed
+  (only meaning lines are trimmed, matching the Ada `Trim`). Regression tests:
+  `words-core/tests/fixtures.rs` asserts 05 + 20 byte-parity; the CLI (`words`) reads the datadir from
+  `WHITAKERS_WORDS_DATADIR` (else searches upward for `INFLECTS.LAT`).
+
+- **Step 9 — C ABI** (`cabi.rs`, 2026-10-28): an opaque `Db` handle with
+  `words_db_open`/`words_db_close`, `words_analyze_json` (a stable JSON string — one object per raw
+  `ParseRecord`: stem/ending/pos/features/age/freq/dict_kind/mnpc/dictionary_form/meaning),
+  `words_render` (the CLI text), and `words_string_free`. Panic-caught + null-tolerant at the boundary;
+  hand-written JSON (no serde dep). Header: `rust/words-core/include/words.h` (hand-maintained;
+  `cbindgen.toml` provided to regenerate). C smoke test: `rust/words-core/examples/c_smoke/` (`smoke.c`
+  + `build.sh` links `libwords_core.a` and runs — verified). Rust-level ABI tests are in `cabi.rs`.
+
+### Fixture status (run `cd rust && cargo test`, or diff the CLI against `test/*/expected.txt`)
+
+- `05_multusque` ✅ · `20_ius` ✅ · `30_qualdupes` ✅ (**suffix application** done, 2026-10-28:
+  `Apply_Suffix` in `engine.rs` — `subtract_suffix` with connect char, the Root→Target transform via
+  the parsed suffix entry-fields line, SUFFIX line + ordered results per suffix, no global reorder).
+- `40_english` ❌ needs **English mode** (`~E` toggles the English→Latin `search_english` subsystem).
+- `10_aeneid` ❌ real Aeneid text — needs **tricks/syncope**, more POS coverage, and prefixes.
+
+**Prefix application is still deferred** (`Apply_Prefix`); only suffixes are ported. The suffix
+entry-fields line is now parsed (`parse_suffix`/`part_from_tokens`); the unique inflection line and the
+prefix/tackon entry lines remain verbatim.
+
+### Open-question leanings taken (per "use discretion; decide at the step")
+
+Not yet reached, so not yet committed in code, but recording the intended calls: Q1 input norm v1 =
+lowercase + strip-diacritics + `v→u`/`j→i` + `æ/œ` (no typed macrons); Q2 C-ABI = stable JSON string
+first; Q3 data = read from a datadir (not `include_bytes!`). Revisit each at its step.
+
+### Next action (pick by value): broaden the engine, or finish steps 8–9
+
+The Ada oracle is built (`make all` run; `bin/words` + gitignored `bin/ obj/ *.GEN *.SEC WORD.MDV`).
+Iterate any new feature against it with `test/ignore-top-and-tail` + `diff -Z --strip-trailing-cr`.
+Candidate next units, each self-contained:
+- ~~Suffix application (unblocks `30_qualdupes`)~~ — **done 2026-10-28.** Prefix application
+  (`Apply_Prefix`: `Subtract_Prefix`, prefix Root/Target) is the remaining affix half.
+- **English mode** (unblocks `40_english`): port `search_english.adb` + the `~E` toggle and `EWDS` data.
+  Largish, fairly independent.
+- **tricks/syncope + fuller POS** (unblocks `10_aeneid`): `tricks.adb` (~1,077 LOC) is the fidelity
+  hotspot; gate strictly behind the oracle. Large.
+- **Step 8 polish:** input-normalization module (macron/æ/œ + `v→u`/`j→i` handling beyond the current
+  lowercasing). (Step 9 C ABI is done.)
+
+## Session handoff (state at 2026-10-28)
+
+- Steps 1–7 + suffix application + step 9 (C ABI) done; `05_multusque` + `20_ius` + `30_qualdupes`
+  byte-identical (regression-guarded in `rust/words-core/tests/fixtures.rs`); C ABI guarded in
+  `cabi.rs` + the `c_smoke` example. Build/test: `cd rust && cargo test` (29 tests). Nothing committed —
+  all staged (commit is the maintainer's; the 2026-10-27 commit go-ahead did not carry to this session).
 - **Standing authorizations in effect for THIS repo** (maintainer, 2026-10-27): read/write confirmed
   (no prompts); **commit authorized** — make small checkpoint commits as you go; **gpg signing off is
   authorized temporarily** (toggle `git config commit.gpgsign false` for the port work; the author has
@@ -167,8 +255,9 @@ unless license + fit are clean; the port's architecture (library-first + C ABI +
 1. The exact **typed-macron input scheme** for the normalization feature — options: none (just
    fold/strip, recommended for v1), a trailing mark (`a=`→ā), or doubling (`aa`→ā). v1: lowercase +
    strip-diacritics + `v→u`/`j→i` + `æ/œ`; revisit if the maintainer wants typed macrons.
-2. **C-ABI serialization** of parse results — a flat C struct array vs a serialized string (JSON) the
-   caller parses. Lean: a stable JSON string first (simplest ABI), add a struct view later if needed.
+2. **C-ABI serialization** of parse results — **DECIDED 2026-10-28: a stable JSON string**
+   (`words_analyze_json`), one object per `ParseRecord`. A flat-struct view can be added later if a
+   consumer needs zero-copy.
 3. Whether to **vendor the data files into the crate** (`include_bytes!`) or read them from a datadir
    (like Ada's `WHITAKERS_WORDS_DATADIR`). Lean: datadir with a build-time default, for the offline/
    self-contained-image rule.
