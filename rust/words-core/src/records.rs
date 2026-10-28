@@ -80,9 +80,10 @@ pub struct VparMorph {
 }
 
 /// Per-part-of-speech morphology (Ada `Quality_Record`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Quality {
     /// Unknown / all.
+    #[default]
     X,
     /// Noun.
     Noun(NounMorph),
@@ -114,12 +115,6 @@ pub enum Quality {
     Prefix,
     /// Suffix (artificial).
     Suffix,
-}
-
-impl Default for Quality {
-    fn default() -> Self {
-        Quality::X
-    }
 }
 
 impl Quality {
@@ -219,9 +214,10 @@ pub struct VerbEntry {
 
 /// Per-part-of-speech dictionary entry data (Ada `Part_Entry`). Vpar and Supine
 /// never appear as dictionary entries.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PartEntry {
     /// Unknown / none.
+    #[default]
     X,
     /// Noun.
     Noun(NounEntry),
@@ -249,12 +245,6 @@ pub enum PartEntry {
     Prefix,
     /// Suffix.
     Suffix,
-}
-
-impl Default for PartEntry {
-    fn default() -> Self {
-        PartEntry::X
-    }
 }
 
 impl PartEntry {

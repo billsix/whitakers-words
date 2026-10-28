@@ -1,109 +1,115 @@
-# Makefile for Whitaker's words
+.DEFAULT_GOAL := help
 
-GPRBUILD                                := gprbuild
-GPRBUILD_OPTIONS                        := -j4
+# ============================================================================
+#  Container orchestrator for Whitaker's WORDS. Builds an image with BOTH
+#  toolchains and runs the Ada program and the Rust port inside ephemeral
+#  containers. The native Ada build lives in ada.mk (CI invokes that directly);
+#  the Rust workspace is under rust/.
+#
+#    make image        build the OCI image (both toolchains)
+#    make shell        interactive shell in an ephemeral container
+#    make ada-build    build the Ada program + data (ada.mk `all`), in-container
+#    make ada-test     run the Ada fixture tests (ada.mk `test`), in-container
+#    make rust-build   cargo build the Rust workspace, in-container
+#    make rust-test    cargo test the Rust workspace, in-container
+#    make check   fmt --check + clippy -D warnings + test (the gate)
+#    make c-smoke      build + run the C-ABI smoke test
+#    make test         ada-test then rust-test
+# ============================================================================
 
-# Build flags are commonly found in the environment, but if they are
-# set on our Make command line, forward them to GNAT projects.
-export ADAFLAGS                         ?=
-export LDFLAGS                          ?=
+CONTAINER_CMD ?= $(shell command -v podman >/dev/null 2>&1 && echo podman || echo docker)
+CONTAINER_NAME = whitakers-words
 
-# For each library, a static archive is built by default but a
-# non-empty shared object version selects a relocatable library
-export latin_utils_soversion            :=
-export support_utils_soversion          :=
-export words_engine_soversion           :=
+# In-container mount point for the whole repo.
+REPO_MOUNT = /whitakers-words
 
-# Directory where dictionnary files are created and searched for.
-# This variable is expected to be overridden at build time, with some
-# architecture-specific value like $(prefix)/share/whitakers-words).
-# At run time, another directory can be selected via the
-# WHITAKERS_WORDS_DATADIR environment variable.
-datadir                                 := .
-# During (re)builds, the tools must read and test the fresh data and
-# ignore any previous version already installed in $(datadir).
-export WHITAKERS_WORDS_DATADIR := .
+# Extra flags for every container `run`. Auto-set when running nested inside a
+# runClaudeInContainer/runCrushInContainer sandbox (which exports NESTED_PODMAN=1,
+# making --cgroups=disabled apply so podman-in-podman works); empty — and
+# byte-identical behavior — on a normal host. On `run` lines only, never `build`
+# (podman build rejects --cgroups). Overridable:
+#   make shell PODMAN_RUN_FLAGS='--cgroups=disabled --network=host'
+PODMAN_RUN_FLAGS ?= $(if $(filter 1,$(NESTED_PODMAN)),--cgroups=disabled)
 
-generated_sources := src/latin_utils/latin_utils-config.adb
+# Mount the whole repo (the Ada build writes bin/ + *.GEN; Rust writes rust/target)
+# plus the entrypoint scripts. ":Z" relabels for SELinux on a host; in a sandbox
+# that runs label=disable it is a no-op.
+FILES_TO_MOUNT = -v $(CURDIR):$(REPO_MOUNT):Z \
+                 -v ./entrypoint/shell.sh:/usr/local/bin/shell.sh:Z \
+                 -v ./entrypoint/format.sh:/usr/local/bin/format.sh:Z \
+                 -v ./entrypoint/dotfiles/.extrabashrc:/root/.extrabashrc:Z
 
-PROGRAMMES := makedict makeefil makeewds makeinfl makestem meanings wakedict \
-  words
+# Shared container invocation for the non-interactive delegating targets.
+SHELL_RUN_FLAGS = --entrypoint /bin/bash $(FILES_TO_MOUNT)
+
+# Run a command inside an ephemeral container at the repo root.
+#   $(1) = the shell command line to run
+define in_container
+	$(CONTAINER_CMD) run $(PODMAN_RUN_FLAGS) --rm $(SHELL_RUN_FLAGS) \
+		$(CONTAINER_NAME) /usr/local/bin/shell.sh -c 'cd $(REPO_MOUNT) && $(1)'
+endef
 
 .PHONY: all
+all: shell ## Build the image and get a shell in it
 
-all: commands data
+.PHONY: image
+image: ## Build the podman/docker image (Ada + Rust + C toolchains)
+	$(CONTAINER_CMD) build -t $(CONTAINER_NAME) .
 
-# This target is more efficient than separate gprbuild runs because
-# the dependency graph is only constructed once.
-.PHONY: commands
-commands: $(generated_sources)
-	$(GPRBUILD) -p $(GPRBUILD_OPTIONS) commands.gpr
+.PHONY: shell
+shell: image ## Interactive shell in an ephemeral container (repo mounted)
+	$(CONTAINER_CMD) run $(PODMAN_RUN_FLAGS) -it --rm $(SHELL_RUN_FLAGS) \
+		$(CONTAINER_NAME) /usr/local/bin/shell.sh
 
-# Targets delegated to gprbuild are declared phony even if they build
-# concrete files, because Make ignores all about Ada dependencies.
-.PHONY: $(PROGRAMMES)
-$(PROGRAMMES): $(generated_sources)
-	$(GPRBUILD) -p $(GPRBUILD_OPTIONS) commands.gpr $@
+.PHONY: shell-exec
+shell-exec: image ## Run a command in the container (no TTY): make shell-exec CMD='...'
+	@[ -n "$(CMD)" ] || { echo 'usage: make shell-exec CMD="..."'; exit 2; }
+	$(call in_container,$(CMD))
 
-.PHONY: sorter
-sorter: $(generated_sources)
-	$(GPRBUILD) -p $(GPRBUILD_OPTIONS) tools.gpr $@
+.PHONY: ada-build
+ada-build: image ## Build the Ada program + data (ada.mk all) in the container
+	$(call in_container,make -f ada.mk all)
 
-# Executable targets are phony (see above), so we tell Make to only
-# check that they exist but ignore the timestamp.  This is not
-# perfect, but at least Make
-# * updates the output data if the input data changes
-# * builds the generator if it does not exist yet
+.PHONY: ada-test
+ada-test: image ## Run the Ada fixture tests (ada.mk test) in the container
+	$(call in_container,make -f ada.mk test)
 
-DICTFILE.GEN: DICTLINE.GEN | wakedict
-	echo g | bin/wakedict $<
-	mv STEMLIST.GEN STEMLIST_generated.GEN
+.PHONY: rust-build
+rust-build: image ## cargo build the Rust workspace in the container
+	$(call in_container,cd rust && cargo build)
 
-STEMLIST.GEN: DICTLINE.GEN | sorter
-	rm -f -- $@
-	bin/sorter < stemlist-sort.txt
-	mv -f -- STEMLIST_new.GEN $@
-	rm -f STEMLIST_generated.GEN
-	rm -f WORK.
+.PHONY: rust-test
+rust-test: image ## cargo test the Rust workspace in the container
+	$(call in_container,cd rust && cargo test)
 
-EWDSFILE.GEN: EWDSLIST.GEN | makeefil
-	bin/makeefil
+.PHONY: check
+check: image ## Rust gate: fmt --check + clippy -D warnings + cargo test (all targets)
+	$(call in_container,cd rust && cargo fmt --all --check && cargo clippy --all-targets -- -D warnings && cargo test)
 
-EWDSLIST.GEN: DICTLINE.GEN | makeewds
-	echo g | bin/makeewds $<
-	LC_COLLATE=C sort -o $@ $@
+.PHONY: format
+format: image ## Format the Rust sources (rustfmt)
+	$(CONTAINER_CMD) run $(PODMAN_RUN_FLAGS) -it --rm $(SHELL_RUN_FLAGS) \
+		$(CONTAINER_NAME) /usr/local/bin/format.sh
 
-INFLECTS.SEC: INFLECTS.LAT | makeinfl
-	bin/makeinfl $<
-
-STEMFILE.GEN INDXFILE.GEN: STEMLIST.GEN | makestem
-	echo g | bin/makestem $<
-
-GENERATED_DATA_FILES := DICTFILE.GEN STEMFILE.GEN INDXFILE.GEN EWDSLIST.GEN \
-					INFLECTS.SEC EWDSFILE.GEN STEMLIST.GEN
-
-.PHONY: data
-
-data: $(GENERATED_DATA_FILES)
-
-.PHONY: clean_data
-
-clean_data:
-	rm -f $(GENERATED_DATA_FILES) CHECKEWD.
-
-.PHONY: clean
-
-clean: clean_data
-	rm -fr bin lib obj
-	rm -f WORK. STEMLIST_generated.GEN STEMLIST_new.GEN $(generated_sources)
-
-$(generated_sources): %: %.in Makefile
-	sed 's|@datadir@|$(datadir)|' $< > $@
+.PHONY: c-smoke
+c-smoke: image ## Build + run the C-ABI smoke test against libwords_core.a
+	$(call in_container,cd rust && cargo build && ./words-core/examples/c_smoke/build.sh)
 
 .PHONY: test
+test: ada-test rust-test ## Run both the Ada and Rust test suites
 
-test: all
-	cd test && ./run-tests.sh
+.PHONY: clean
+clean: image ## Clean both builds (ada.mk clean + cargo clean)
+	$(call in_container,make -f ada.mk clean && cd rust && cargo clean)
 
-# This Makefile does not support parallelism (but gprbuild does).
-.NOTPARALLEL:
+.PHONY: image-export
+image-export: ## Export the OCI image to a timestamped tar in the repo root
+	$(CONTAINER_CMD) save $(CONTAINER_NAME) -o $(CONTAINER_NAME)-$(shell date +%m-%d-%Y_%H-%M-%S).tar
+
+.PHONY: image-import
+image-import: ## Import an OCI image tar: make image-import FILE=foo.tar
+	$(CONTAINER_CMD) load -i $(FILE)
+
+.PHONY: help
+help:
+	@grep --extended-regexp '^[a-zA-Z0-9_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-16s\033[0m %s\n", $$1, $$2}'

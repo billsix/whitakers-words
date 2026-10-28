@@ -4,13 +4,29 @@
 
 use std::path::PathBuf;
 
+/// The repository root, resolved at runtime by walking up from the cwd for
+/// `INFLECTS.LAT` (so the tests work whether built on the host or run in the
+/// container, where the mount path differs from the baked CARGO_MANIFEST_DIR).
+fn repo_root() -> PathBuf {
+    if let Ok(mut dir) = std::env::current_dir() {
+        loop {
+            if dir.join("INFLECTS.LAT").is_file() {
+                return dir;
+            }
+            if !dir.pop() {
+                break;
+            }
+        }
+    }
+    let mut path: PathBuf = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    path.pop();
+    path.pop();
+    path
+}
+
 /// Path to a data file at the repository root.
 fn repo_file(name: &str) -> PathBuf {
-    let mut path: PathBuf = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    path.pop(); // rust/
-    path.pop(); // repo root
-    path.push(name);
-    path
+    repo_root().join(name)
 }
 
 #[test]

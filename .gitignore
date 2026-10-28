@@ -24,3 +24,6 @@ src/latin_utils/latin_utils-config.adb
 rust/target/
 # Compiled C smoke-test binary (its source + build.sh are committed)
 rust/words-core/examples/c_smoke/smoke
+
+# Exported OCI image tarballs (make image-export)
+whitakers-words-*.tar

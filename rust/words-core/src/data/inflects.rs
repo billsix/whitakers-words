@@ -11,8 +11,8 @@ use crate::records::{
     AdjMorph, InflectionRecord, NounMorph, NumMorph, Quality, VerbMorph, VparMorph,
 };
 use crate::types::{
-    Age, Case, Comparison, Decn, Frequency, Gender, Mood, Number, NumeralSort, PartOfSpeech,
-    TenseVoiceMood, Tense, Voice,
+    Age, Case, Comparison, Decn, Frequency, Gender, Mood, Number, NumeralSort, PartOfSpeech, Tense,
+    TenseVoiceMood, Voice,
 };
 use std::str::FromStr;
 
@@ -36,11 +36,19 @@ struct Cursor<'a> {
 
 impl<'a> Cursor<'a> {
     fn new(tokens: Vec<&'a str>, line: usize) -> Self {
-        Cursor { tokens, pos: 0, line }
+        Cursor {
+            tokens,
+            pos: 0,
+            line,
+        }
     }
 
     fn err(&self, message: String) -> DataError {
-        DataError { file: FILE, line: self.line, message }
+        DataError {
+            file: FILE,
+            line: self.line,
+            message,
+        }
     }
 
     fn next_tok(&mut self) -> Result<&'a str, DataError> {
@@ -170,7 +178,13 @@ pub fn parse_line(line: &str, line_no: usize) -> Result<Option<InflectionRecord>
     let age: Age = c.next_enum::<Age>()?;
     let freq: Frequency = c.next_enum::<Frequency>()?;
 
-    Ok(Some(InflectionRecord { qual, key, ending, age, freq }))
+    Ok(Some(InflectionRecord {
+        qual,
+        key,
+        ending,
+        age,
+        freq,
+    }))
 }
 
 /// Parse the whole `INFLECTS.LAT` contents into inflection records.

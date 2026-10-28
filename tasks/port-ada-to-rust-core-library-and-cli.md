@@ -153,9 +153,16 @@ unless license + fit are clean; the port's architecture (library-first + C ABI +
 
 ## Progress (William Emerison Six <billsix@gmail.com>, 2026-10-28)
 
-Workspace lives at `rust/` (gitignored `rust/target/`, `rust/Cargo.lock` committed). Build/test:
-`cd rust && cargo test` (unit + doctests + `words-core/tests/data_files.rs`, which parses the real
-data files at the repo root via `CARGO_MANIFEST_DIR/../..`).
+Workspace lives at `rust/` (gitignored `rust/target/`, `rust/Cargo.lock` committed). Build/test on the
+host: `cd rust && cargo test`. **Or via the container build system (2026-10-28):** `make check`
+(fmt --check + clippy -D warnings + cargo test), `make rust-test`, `make ada-build`/`make ada-test`,
+`make c-smoke`; `make help` lists all. The container carries both toolchains; see `CLAUDE.md` and the
+root `Makefile`/`Dockerfile`/`entrypoint/` (Ada native build is `ada.mk`, which CI invokes directly).
+
+The whole containerized gate was run green 2026-10-28: `make image`, `make check`, `make ada-test`
+(5/5), `make c-smoke`. Tests locate the data at runtime (walk up from the cwd for `INFLECTS.LAT`) so
+they pass whether built on the host or in the container (where the mount path differs from the baked
+`CARGO_MANIFEST_DIR`). The Rust tree is rustfmt- and clippy-clean (`-D warnings`).
 
 - **Step 1 — scaffold.** `rust/Cargo.toml` workspace; `words-core` lib crate (`crate-type =
   ["rlib","cdylib","staticlib"]`); `words` bin crate (placeholder `main`). Builds clean.
@@ -200,8 +207,14 @@ data files at the repo root via `CARGO_MANIFEST_DIR/../..`).
   hand-written JSON (no serde dep). Header: `rust/words-core/include/words.h` (hand-maintained;
   `cbindgen.toml` provided to regenerate). C smoke test: `rust/words-core/examples/c_smoke/` (`smoke.c`
   + `build.sh` links `libwords_core.a` and runs — verified). Rust-level ABI tests are in `cabi.rs`.
+- **Container build system** (2026-10-28, conforms to the maintainer's per-project template): root
+  `Dockerfile` (Fedora 44 + both toolchains, install via host-runnable `entrypoint/01-install-base.sh`)
+  + root `Makefile` (orchestrator: `image`/`shell`/`shell-exec`/`ada-build`/`ada-test`/`rust-build`/
+  `rust-test`/`check`/`format`/`c-smoke`/`test`/`clean`/`image-export`/`import`, `PODMAN_RUN_FLAGS`
+  off `NESTED_PODMAN`) + `entrypoint/{shell.sh,format.sh,dotfiles/.extrabashrc}`. The original Ada
+  Makefile moved to `ada.mk` (CI updated to `make -f ada.mk`). Root `CLAUDE.md` + rewritten `README.md`.
 
-### Fixture status (run `cd rust && cargo test`, or diff the CLI against `test/*/expected.txt`)
+### Fixture status (run `cd rust && cargo test` or `make check`; or diff the CLI against `test/*/expected.txt`)
 
 - `05_multusque` ✅ · `20_ius` ✅ · `30_qualdupes` ✅ (**suffix application** done, 2026-10-28:
   `Apply_Suffix` in `engine.rs` — `subtract_suffix` with connect char, the Root→Target transform via
@@ -219,31 +232,39 @@ Not yet reached, so not yet committed in code, but recording the intended calls:
 lowercase + strip-diacritics + `v→u`/`j→i` + `æ/œ` (no typed macrons); Q2 C-ABI = stable JSON string
 first; Q3 data = read from a datadir (not `include_bytes!`). Revisit each at its step.
 
-### Next action (pick by value): broaden the engine, or finish steps 8–9
+### Next action: English mode (unblocks `40_english`) — agreed next, 2026-10-28
 
-The Ada oracle is built (`make all` run; `bin/words` + gitignored `bin/ obj/ *.GEN *.SEC WORD.MDV`).
-Iterate any new feature against it with `test/ignore-top-and-tail` + `diff -Z --strip-trailing-cr`.
-Candidate next units, each self-contained:
-- ~~Suffix application (unblocks `30_qualdupes`)~~ — **done 2026-10-28.** Prefix application
-  (`Apply_Prefix`: `Subtract_Prefix`, prefix Root/Target) is the remaining affix half.
-- **English mode** (unblocks `40_english`): port `search_english.adb` + the `~E` toggle and `EWDS` data.
-  Largish, fairly independent.
-- **tricks/syncope + fuller POS** (unblocks `10_aeneid`): `tricks.adb` (~1,077 LOC) is the fidelity
-  hotspot; gate strictly behind the oracle. Large.
-- **Step 8 polish:** input-normalization module (macron/æ/œ + `v→u`/`j→i` handling beyond the current
-  lowercasing). (Step 9 C ABI is done.)
+The Ada oracle is built (`make -f ada.mk all`; `bin/words` + gitignored `bin/ obj/ *.GEN *.SEC
+WORD.MDV`). Iterate any new feature against it with `test/ignore-top-and-tail` + `diff -Z
+--strip-trailing-cr` (or just `make ada-test` to re-confirm the oracle, `make check` for the port).
+
+**Next (the maintainer said to do this next): English mode**, to pass `40_english`. Port
+`src/words_engine/words_engine-search_english.adb` + the English-support package + the `~E` toggle
+(the `40_english` input starts with `~E`), and load the `EWDS` English-word data. Note: WORDS builds
+`EWDSFILE.GEN` with the `make*` tools; the port should parse the English word list directly (same
+"parse text, not the binary" rule). Fairly independent of the Latin engine.
+
+Then, in rough priority order:
+- **Prefix application** (`Apply_Prefix`: `Subtract_Prefix`, prefix Root/Target) — the remaining affix
+  half (suffixes are done). Helps some of `10_aeneid`.
+- **tricks/syncope + fuller POS** (unblocks the rest of `10_aeneid`): `tricks.adb` (~1,077 LOC) is the
+  fidelity hotspot; gate strictly behind the oracle. Large.
+- **Step 8 polish:** input-normalization module (macron/æ/œ + `v→u`/`j→i` beyond the current
+  lowercasing). (Steps 1–7, suffixes, and step 9 C ABI are done.)
 
 ## Session handoff (state at 2026-10-28)
 
-- Steps 1–7 + suffix application + step 9 (C ABI) done; `05_multusque` + `20_ius` + `30_qualdupes`
-  byte-identical (regression-guarded in `rust/words-core/tests/fixtures.rs`); C ABI guarded in
-  `cabi.rs` + the `c_smoke` example. Build/test: `cd rust && cargo test` (29 tests). Nothing committed —
-  all staged (commit is the maintainer's; the 2026-10-27 commit go-ahead did not carry to this session).
-- **Standing authorizations in effect for THIS repo** (maintainer, 2026-10-27): read/write confirmed
-  (no prompts); **commit authorized** — make small checkpoint commits as you go; **gpg signing off is
-  authorized temporarily** (toggle `git config commit.gpgsign false` for the port work; the author has
-  not yet toggled it — do so before the first commit, and the commit attribution line is
-  `Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>`).
+- Steps 1–7 + suffix application + step 9 (C ABI) + the container build system done; `05_multusque` +
+  `20_ius` + `30_qualdupes` byte-identical (regression-guarded in `rust/words-core/tests/fixtures.rs`);
+  C ABI guarded in `cabi.rs` + the `c_smoke` example. Full containerized gate green (`make image`,
+  `make check`, `make ada-test` 5/5, `make c-smoke`).
+- **Git:** the maintainer commits outside the container on their own schedule (they committed this
+  session's work as the "mid work" / "updated for dockerfile" commits); the port + build system are in
+  history. The agent's job is to **stage** finished units (`git add` by path) and stop. Don't read an
+  absence of agent commits as work lost. (A prior-session, 2026-10-27, commit go-ahead does NOT carry.)
+- **Next session:** confirm the personal overlay is mounted (it was empty in-sandbox 2026-10-28; the
+  real one lives at `/foo/opt/dotfiles/.ai-coding-conventions.personal.md` and the maintainer was fixing
+  the mount), then start English mode (above).
 - **Repo identity:** work on the fork `github.com/billsix/whitakers-words` (remotes: `github`/`origin`
   = billsix + the Pi box; `upstream` = mk270 — read-only). Cite the GitHub URL in committed docs.
 - **License:** effectively public domain (Whitaker released program + data for any use); a Rust

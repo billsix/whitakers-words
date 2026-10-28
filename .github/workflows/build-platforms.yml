@@ -24,7 +24,7 @@ jobs:
         run: sudo apt-get install -y gnat gprbuild
 
       - name: Build
-        run: make
+        run: make -f ada.mk
 
       - name: Checksum generated data files
         run: |
@@ -39,7 +39,7 @@ jobs:
           done
 
       - name: Test
-        run: make test
+        run: make -f ada.mk test
 
       - name: Package
         run: |
@@ -84,7 +84,7 @@ jobs:
           echo "$gnat_dir/bin" >> "$GITHUB_PATH"
 
       - name: Build
-        run: make
+        run: make -f ada.mk
 
       - name: Checksum generated data files
         run: |
@@ -102,7 +102,7 @@ jobs:
         run: printf 'atque\n\n' | ./bin/words.exe
 
       - name: Test
-        run: make test
+        run: make -f ada.mk test
 
       - name: Package
         run: |

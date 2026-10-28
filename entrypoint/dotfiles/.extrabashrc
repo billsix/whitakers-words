@@ -1,0 +1,6 @@
+# Sourced from ~/.bashrc inside the container (see Dockerfile).
+# The Fedora rust/cargo/gnat packages are already on PATH; this file is the place
+# to add project conveniences.
+
+export WHITAKERS_WORDS_DATADIR=/whitakers-words
+alias ll='ls -la'

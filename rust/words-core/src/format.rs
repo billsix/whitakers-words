@@ -8,7 +8,7 @@
 
 use crate::engine::Db;
 use crate::records::{
-    AdjMorph, DictionaryEntry, InflectionRecord, NounMorph, NumMorph, PartEntry, ParseRecord,
+    AdjMorph, DictionaryEntry, InflectionRecord, NounMorph, NumMorph, ParseRecord, PartEntry,
     Quality, VerbMorph, VparMorph,
 };
 use crate::types::{Age, Comparison, Decn, Frequency, PartOfSpeech, VerbKind};
@@ -294,7 +294,12 @@ pub fn clean_meaning(raw: &str) -> String {
 /// Meaning line: `Trim(Head(Trim_Bar(raw), 79))` (stdout limit), right-trimmed.
 fn format_meaning(raw: &str) -> String {
     let trimmed: String = trim_bar(raw);
-    trimmed.chars().take(79).collect::<String>().trim().to_string()
+    trimmed
+        .chars()
+        .take(79)
+        .collect::<String>()
+        .trim()
+        .to_string()
 }
 
 /// The dictionary-form line (form + flags + age/frequency words), right-trimmed,
@@ -325,7 +330,8 @@ fn format_form(entry: &DictionaryEntry) -> String {
         line.push_str("  ");
         line.push_str(dictionary_age(entry.tran.age).trim());
     }
-    if freq_ge(entry.tran.freq, Frequency::D) && !dictionary_frequency(entry.tran.freq).trim().is_empty()
+    if freq_ge(entry.tran.freq, Frequency::D)
+        && !dictionary_frequency(entry.tran.freq).trim().is_empty()
     {
         line.push_str("  ");
         line.push_str(dictionary_frequency(entry.tran.freq).trim());
@@ -351,11 +357,17 @@ pub fn dictionary_form(de: &DictionaryEntry) -> String {
 
     // Prep special form.
     if let PartEntry::Prep(obj) = &de.part {
-        return format!("{}  {}  {}", st(0).trim(), de.part.pos().token(), obj.token());
+        return format!(
+            "{}  {}  {}",
+            st(0).trim(),
+            de.part.pos().token(),
+            obj.token()
+        );
     }
 
     // Single-stem short-circuit (no 2nd/3rd/4th stem, not a special declension).
-    let only_one_stem: bool = de.stems[1].is_empty() && de.stems[2].is_empty() && de.stems[3].is_empty();
+    let only_one_stem: bool =
+        de.stems[1].is_empty() && de.stems[2].is_empty() && de.stems[3].is_empty();
     let special: bool = match &de.part {
         PartEntry::Noun(n) => n.decl.which == 9,
         PartEntry::Adj(a) => {
@@ -427,14 +439,20 @@ pub fn dictionary_form(de: &DictionaryEntry) -> String {
 
     if let PartEntry::Noun(n) = &de.part {
         if (1..=5).contains(&n.decl.which) && (1..=5).contains(&n.decl.var) {
-            add_to(&mut form, &format!(" ({})", FST[(n.decl.which - 1) as usize]));
+            add_to(
+                &mut form,
+                &format!(" ({})", FST[(n.decl.which - 1) as usize]),
+            );
         }
         add_to(&mut form, &format!(" {}  ", n.gender.token()));
     }
     if let PartEntry::Verb(v) = &de.part {
         if (1..=3).contains(&v.con.which) {
             if v.con.var == 1 {
-                add_to(&mut form, &format!(" ({})", FST[(v.con.which - 1) as usize]));
+                add_to(
+                    &mut form,
+                    &format!(" ({})", FST[(v.con.which - 1) as usize]),
+                );
             } else if v.con == Decn::new(3, 4) {
                 add_to(&mut form, &format!(" ({})", FST[3]));
             }
@@ -826,7 +844,11 @@ fn group(pa: &[ParseRecord]) -> Vec<Block> {
             sra.push((pa[i].stem.clone(), pa[i].ir.clone()));
             i += 1;
         }
-        blocks.push(Block { sra, is_addon, mnpc });
+        blocks.push(Block {
+            sra,
+            is_addon,
+            mnpc,
+        });
     }
     blocks
 }
@@ -896,7 +918,8 @@ pub fn format_word(db: &Db, pa: &[ParseRecord]) -> String {
                 db.entries.get(nb.mnpc).map(|e| e.mean.clone())
             }
         });
-        let print_meaning: bool = block.is_addon || next_mean.as_deref() != Some(this_mean.as_str());
+        let print_meaning: bool =
+            block.is_addon || next_mean.as_deref() != Some(this_mean.as_str());
         if print_meaning {
             out.push_str(&format_meaning(&this_mean));
             out.push('\n');

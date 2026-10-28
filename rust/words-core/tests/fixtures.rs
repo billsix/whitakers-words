@@ -14,6 +14,19 @@ use words_core::engine::Db;
 use words_core::format::format_word;
 
 fn repo_root() -> PathBuf {
+    // Resolve at runtime (walk up from the cwd for INFLECTS.LAT) so the tests work
+    // whether built on the host or run in the container, where the repo is mounted
+    // at a different absolute path than CARGO_MANIFEST_DIR was baked with.
+    if let Ok(mut dir) = std::env::current_dir() {
+        loop {
+            if dir.join("INFLECTS.LAT").is_file() {
+                return dir;
+            }
+            if !dir.pop() {
+                break;
+            }
+        }
+    }
     let mut path: PathBuf = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     path.pop(); // rust/
     path.pop(); // repo root

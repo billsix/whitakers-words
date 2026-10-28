@@ -64,7 +64,7 @@ pub unsafe extern "C" fn words_db_close(db: *mut Db) {
 /// `db` must be a live handle; `word` a valid NUL-terminated C string.
 #[no_mangle]
 pub unsafe extern "C" fn words_analyze_json(db: *const Db, word: *const c_char) -> *mut c_char {
-    with_word(db, word, |db, w| analyses_to_json(db, w))
+    with_word(db, word, analyses_to_json)
 }
 
 /// Analyze one word, returning the plain rendered text (as the CLI prints it;
@@ -172,10 +172,7 @@ fn push_analysis(out: &mut String, db: &Db, pr: &ParseRecord) {
         )
     } else {
         match db.entries.get(pr.mnpc) {
-            Some(e) => (
-                format::dictionary_form(e),
-                format::clean_meaning(&e.mean),
-            ),
+            Some(e) => (format::dictionary_form(e), format::clean_meaning(&e.mean)),
             None => (String::new(), String::new()),
         }
     };
@@ -212,9 +209,21 @@ mod tests {
     use std::path::PathBuf;
 
     fn repo_root() -> PathBuf {
+        // Runtime resolution (see the test helpers in words-core/tests/) so this
+        // passes whether built on the host or run in the container.
+        if let Ok(mut dir) = std::env::current_dir() {
+            loop {
+                if dir.join("INFLECTS.LAT").is_file() {
+                    return dir;
+                }
+                if !dir.pop() {
+                    break;
+                }
+            }
+        }
         let mut path: PathBuf = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-        path.pop(); // rust/
-        path.pop(); // repo root
+        path.pop();
+        path.pop();
         path
     }
 

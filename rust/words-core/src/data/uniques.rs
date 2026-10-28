@@ -75,6 +75,9 @@ let them be treated; let it be a matter or question of;
         let uniques = parse(text).unwrap();
         assert_eq!(uniques.len(), 1);
         assert_eq!(uniques[0].word, "agantur");
-        assert_eq!(uniques[0].mean, "let them be treated; let it be a matter or question of;");
+        assert_eq!(
+            uniques[0].mean,
+            "let them be treated; let it be a matter or question of;"
+        );
     }
 }

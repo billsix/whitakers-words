@@ -14,7 +14,7 @@ use crate::data::addons::{AddonEntry, AddonKind};
 use crate::data::{addons, dict, inflects, DataError};
 use crate::records::{
     AdjMorph, AdjectiveEntry, DictionaryEntry, InflectionRecord, NounEntry, NounMorph, NumMorph,
-    NumeralEntry, PartEntry, ParseRecord, PronounEntry, Quality, VerbEntry, VerbMorph, VparMorph,
+    NumeralEntry, ParseRecord, PartEntry, PronounEntry, Quality, VerbEntry, VerbMorph, VparMorph,
 };
 use crate::types::{
     Comparison, Decn, DictionaryKind, Gender, NounKind, NumeralSort, PartOfSpeech, PronounKind,
@@ -44,7 +44,7 @@ fn eff_part(pos: PartOfSpeech) -> PartOfSpeech {
 /// Ada `Adj_Comp_From_Key`.
 fn adj_comp_from_key(key: u8) -> Comparison {
     match key {
-        0 | 1 | 2 => Comparison::Pos,
+        0..=2 => Comparison::Pos,
         3 => Comparison::Comp,
         4 => Comparison::Super,
         _ => Comparison::X,
@@ -111,10 +111,7 @@ fn pos_le(left: PartOfSpeech, right: PartOfSpeech) -> bool {
 fn root_key_ok(key: u8, root_key: u8, pos: PartOfSpeech) -> bool {
     key_le(key, root_key)
         || (key == 0
-            && matches!(
-                pos,
-                PartOfSpeech::N | PartOfSpeech::Adj | PartOfSpeech::V
-            )
+            && matches!(pos, PartOfSpeech::N | PartOfSpeech::Adj | PartOfSpeech::V)
             && (root_key == 1 || root_key == 2))
 }
 
@@ -500,7 +497,11 @@ impl Db {
         let w: String = raw.to_lowercase();
 
         // If the plain word already parsed, only `que` is retried; else all four.
-        let limit: usize = if pa.is_empty() { self.enclitics.len() } else { 1 };
+        let limit: usize = if pa.is_empty() {
+            self.enclitics.len()
+        } else {
+            1
+        };
         for &addon_idx in self.enclitics.iter().take(limit) {
             let tackon: &str = &self.addons[addon_idx].text;
             if let Some(base) = subtract_tackon(&w, tackon) {
@@ -572,11 +573,12 @@ fn merge_quality(part: &PartEntry, pdl_key: u8, inf: &InflectionRecord) -> Optio
                 || m.comparison == Comparison::X
                 || a.co == Comparison::X;
             if decn_le(a.decl, m.decl) && comp_ok {
-                let com: Comparison = if matches!(a.co, Comparison::Pos | Comparison::Comp | Comparison::Super) {
-                    a.co
-                } else {
-                    adj_comp_from_key(pdl_key)
-                };
+                let com: Comparison =
+                    if matches!(a.co, Comparison::Pos | Comparison::Comp | Comparison::Super) {
+                        a.co
+                    } else {
+                        adj_comp_from_key(pdl_key)
+                    };
                 Some(Quality::Adj(AdjMorph {
                     decl: a.decl,
                     case: m.case,
@@ -607,14 +609,14 @@ fn merge_quality(part: &PartEntry, pdl_key: u8, inf: &InflectionRecord) -> Optio
             }
         }
         (PartEntry::Adv(co), Quality::Adv(m)) => {
-            let ok: bool =
-                comparison_le(*co, *m) || *m == Comparison::X || *co == Comparison::X;
+            let ok: bool = comparison_le(*co, *m) || *m == Comparison::X || *co == Comparison::X;
             if ok {
-                let com: Comparison = if matches!(co, Comparison::Pos | Comparison::Comp | Comparison::Super) {
-                    *co
-                } else {
-                    adv_comp_from_key(pdl_key)
-                };
+                let com: Comparison =
+                    if matches!(co, Comparison::Pos | Comparison::Comp | Comparison::Super) {
+                        *co
+                    } else {
+                        adv_comp_from_key(pdl_key)
+                    };
                 Some(Quality::Adv(com))
             } else {
                 None
@@ -757,7 +759,10 @@ mod tests {
 
     #[test]
     fn subtract_tackon_strips_que() {
-        assert_eq!(subtract_tackon("multusque", "que"), Some("multus".to_string()));
+        assert_eq!(
+            subtract_tackon("multusque", "que"),
+            Some("multus".to_string())
+        );
         assert_eq!(subtract_tackon("multa", "que"), None);
     }
 }

@@ -36,7 +36,11 @@ impl<'a> Cursor<'a> {
     }
 
     fn err(&self, message: String) -> DataError {
-        DataError { file: FILE, line: self.line, message }
+        DataError {
+            file: FILE,
+            line: self.line,
+            message,
+        }
     }
 
     /// Read the next whitespace-delimited token, advancing past it.
@@ -175,7 +179,12 @@ pub fn parse_line(line: &str, line_no: usize) -> Result<Option<DictionaryEntry>,
     };
     let mean: String = c.rest().to_string();
 
-    Ok(Some(DictionaryEntry { stems, part, tran, mean }))
+    Ok(Some(DictionaryEntry {
+        stems,
+        part,
+        tran,
+        mean,
+    }))
 }
 
 /// Parse the whole `DICTLINE.GEN` contents into dictionary entries, preserving
