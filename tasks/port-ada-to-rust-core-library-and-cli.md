@@ -111,8 +111,9 @@ dated otherwise.
 
 ### 2026-11-12 — side task
 
-The maintainer added `tasks/remove-tty-flag-from-batch-make-targets.md` (drop `-it` from
-`make format`), independent of the port.
+The maintainer added a task to drop `-it` from `make format`, independent of the port; it was
+done and archived on 2026-12-13
+(`tasks/archive/2026/12/13/remove-tty-flag-from-batch-make-targets.md`).
 
 ### 2026-12-13 — English mode and the session layer (agent commits authorized for the session)
 
