@@ -28,3 +28,18 @@ impl fmt::Display for DataError {
 }
 
 impl std::error::Error for DataError {}
+
+/// The lines of a record file that are neither blank nor `--` comments, each
+/// with its 1-based line number (`ADDONS.LAT` and `UNIQUES.LAT` are read as
+/// three such lines per record).
+pub(crate) fn record_lines(contents: &str) -> Vec<(usize, &str)> {
+    contents
+        .lines()
+        .enumerate()
+        .map(|(idx, line): (usize, &str)| (idx + 1, line))
+        .filter(|(_, line): &(usize, &str)| {
+            let trimmed: &str = line.trim_start();
+            !trimmed.is_empty() && !trimmed.starts_with("--")
+        })
+        .collect()
+}

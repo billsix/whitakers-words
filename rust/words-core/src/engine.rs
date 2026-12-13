@@ -4,28 +4,61 @@
 //!
 //! This ports the common path of the Ada `word_package.adb` (`Run_Inflections`,
 //! `Search_Dictionaries`, `Reduce_Stem_List`, `Order_Stems`, `Array_Stems`) and
-//! the enclitic handling of `parse.adb`, parsing the shipped text data directly
-//! instead of the binary stem/index files. Prefix/suffix application, syncope and
-//! `tricks` are not yet ported (later milestones).
+//! the enclitic handling and suffix application of `parse.adb`, parsing the
+//! shipped text data directly instead of the binary stem/index files. Prefixes,
+//! syncope and `tricks` are not yet ported.
 
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use crate::data::addons::{AddonEntry, AddonKind};
-use crate::data::{addons, dict, inflects, DataError};
+use crate::data::{addons, dict, inflects, uniques, DataError};
+use crate::english::EnglishIndex;
 use crate::records::{
     AdjMorph, AdjectiveEntry, DictionaryEntry, InflectionRecord, NounEntry, NounMorph, NumMorph,
     NumeralEntry, ParseRecord, PartEntry, PronounEntry, Quality, VerbEntry, VerbMorph, VparMorph,
 };
 use crate::types::{
-    Comparison, Decn, DictionaryKind, Gender, NounKind, NumeralSort, PartOfSpeech, PronounKind,
-    VerbKind,
+    Age, Comparison, Decn, DictionaryKind, Frequency, Gender, NounKind, NumeralSort, PartOfSpeech,
+    PronounKind, VerbKind, MAX_ENDING_SIZE, MAX_STEM_SIZE,
 };
+
+/// The data directory: `WHITAKERS_WORDS_DATADIR` if set, else the first of the
+/// current directory and its ancestors that holds `INFLECTS.LAT`, else `.`.
+///
+/// ```
+/// let dir: std::path::PathBuf = words_core::engine::find_datadir();
+/// assert!(dir.join("INFLECTS.LAT").is_file());
+/// ```
+#[must_use]
+pub fn find_datadir() -> PathBuf {
+    if let Ok(dir) = std::env::var("WHITAKERS_WORDS_DATADIR") {
+        return PathBuf::from(dir);
+    }
+    let mut dir: PathBuf = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    loop {
+        if dir.join("INFLECTS.LAT").is_file() {
+            return dir;
+        }
+        if !dir.pop() {
+            return PathBuf::from(".");
+        }
+    }
+}
 
 /// Fold a string to the canonical form used for matching: lower-case, with
 /// `v`→`u` and `j`→`i` (mirrors the Ada `Equ`/`First_Two` letter folding).
+///
+/// ```
+/// use words_core::engine::fold;
+/// assert_eq!(fold("VIR"), "uir");
+/// assert_eq!(fold("jam"), "iam");
+/// ```
+#[must_use]
 pub fn fold(s: &str) -> String {
     s.chars()
-        .map(|c| match c.to_ascii_lowercase() {
+        .map(|c: char| match c.to_ascii_lowercase() {
             'v' => 'u',
             'j' => 'i',
             other => other,
@@ -81,22 +114,10 @@ fn decn_le(left: Decn, right: Decn) -> bool {
         || right == Decn::new(left.which, 0)
 }
 
-/// Gender containment as redefined locally inside `Reduce_Stem_List`:
-/// true if `right == left`, or `right == C` with `left /= N`, or `right == X`.
-fn gender_le(left: Gender, right: Gender) -> bool {
-    right == left || (right == Gender::C && left != Gender::N) || right == Gender::X
-}
-
 /// Comparison containment, Ada `"<=" (Comparison_Type)`: `right == left` or
 /// `right == X`.
 fn comparison_le(left: Comparison, right: Comparison) -> bool {
     right == left || right == Comparison::X
-}
-
-/// Stem-key containment as redefined locally inside `Reduce_Stem_List`:
-/// `right == left` or `right == 0`.
-fn key_le(left: u8, right: u8) -> bool {
-    right == left || right == 0
 }
 
 /// Part-of-speech containment, Ada `"<=" (Part_Of_Speech_Type)`:
@@ -107,12 +128,49 @@ pub(crate) fn pos_le(left: PartOfSpeech, right: PartOfSpeech) -> bool {
         || right == PartOfSpeech::X
 }
 
-/// Does `key` (a dictionary stem key) satisfy a suffix's root-key requirement?
-fn root_key_ok(key: u8, root_key: u8, pos: PartOfSpeech) -> bool {
-    key_le(key, root_key)
-        || (key == 0
+/// The stem-key test of `Reduce_Stem_List`: a dictionary stem with key `stem_key`
+/// (of an entry of part `pos`) takes an inflection or suffix wanting `wanted`
+/// when the keys agree under the local `"<="` (`wanted == stem_key` or
+/// `wanted == 0`), or when a key-0 noun, adjective or verb stem meets key 1 or 2.
+fn key_matches(stem_key: u8, wanted: u8, pos: PartOfSpeech) -> bool {
+    wanted == stem_key
+        || wanted == 0
+        || (stem_key == 0
             && matches!(pos, PartOfSpeech::N | PartOfSpeech::Adj | PartOfSpeech::V)
-            && (root_key == 1 || root_key == 2))
+            && (wanted == 1 || wanted == 2))
+}
+
+/// A parse of a general-dictionary entry: `stem` plus inflection `inf`,
+/// re-qualified as `qual`, for entry `mnpc`.
+fn general_parse(stem: &str, inf: &InflectionRecord, qual: Quality, mnpc: usize) -> ParseRecord {
+    ParseRecord {
+        stem: stem.to_string(),
+        ir: InflectionRecord {
+            qual,
+            key: inf.key,
+            ending: inf.ending.clone(),
+            age: inf.age,
+            freq: inf.freq,
+        },
+        dict_kind: DictionaryKind::General,
+        mnpc,
+    }
+}
+
+/// The line an addon (a tackon or suffix) contributes to a word's analyses.
+fn addon_parse(text: &str, qual: Quality, addon_idx: usize) -> ParseRecord {
+    ParseRecord {
+        stem: text.to_string(),
+        ir: InflectionRecord {
+            qual,
+            key: 0,
+            ending: String::new(),
+            age: Age::X,
+            freq: Frequency::X,
+        },
+        dict_kind: DictionaryKind::Addons,
+        mnpc: addon_idx,
+    }
 }
 
 /// A parsed suffix addon: the text to strip, its connect character, the root
@@ -134,94 +192,85 @@ struct SuffixData {
     target_key: u8,
 }
 
-/// Parse token `i` as `T`, or `None` if absent/invalid.
-fn tok_at<T: std::str::FromStr>(tokens: &[&str], i: usize) -> Option<T> {
-    tokens.get(i)?.parse().ok()
-}
+impl SuffixData {
+    /// Parse a suffix addon's entry-fields line: `Root RootKey TargetPOS
+    /// <fields…> TargetKey`. `None` when the line does not have that shape.
+    fn parse(addon_idx: usize, addon: &AddonEntry) -> Option<Self> {
+        /// Parse token `i` as `T`, or `None` if absent/invalid.
+        fn tok_at<T: std::str::FromStr>(tokens: &[&str], i: usize) -> Option<T> {
+            tokens.get(i)?.parse().ok()
+        }
 
-/// A `Decn` from tokens `i` and `i+1`.
-fn decn_at(tokens: &[&str], i: usize) -> Option<Decn> {
-    Some(Decn::new(tok_at(tokens, i)?, tok_at(tokens, i + 1)?))
-}
+        /// A `Decn` from tokens `i` and `i+1`.
+        fn decn_at(tokens: &[&str], i: usize) -> Option<Decn> {
+            Some(Decn::new(tok_at(tokens, i)?, tok_at(tokens, i + 1)?))
+        }
 
-/// Parse a part-of-speech entry from `POS <fields…>` tokens (the shape of a
-/// suffix target), returning the matching [`PartEntry`].
-fn part_from_tokens(tokens: &[&str]) -> Option<PartEntry> {
-    let pos: PartOfSpeech = tokens.first()?.parse().ok()?;
-    let part: PartEntry = match pos {
-        PartOfSpeech::N => PartEntry::Noun(NounEntry {
-            decl: decn_at(tokens, 1)?,
-            gender: tok_at::<Gender>(tokens, 3)?,
-            kind: tok_at::<NounKind>(tokens, 4).unwrap_or_default(),
-        }),
-        PartOfSpeech::Pron => PartEntry::Pron(PronounEntry {
-            decl: decn_at(tokens, 1)?,
-            kind: tok_at::<PronounKind>(tokens, 3).unwrap_or_default(),
-        }),
-        PartOfSpeech::Pack => PartEntry::Pack(PronounEntry {
-            decl: decn_at(tokens, 1)?,
-            kind: tok_at::<PronounKind>(tokens, 3).unwrap_or_default(),
-        }),
-        PartOfSpeech::Adj => PartEntry::Adj(AdjectiveEntry {
-            decl: decn_at(tokens, 1)?,
-            co: tok_at::<Comparison>(tokens, 3).unwrap_or_default(),
-        }),
-        PartOfSpeech::Num => PartEntry::Num(NumeralEntry {
-            decl: decn_at(tokens, 1)?,
-            sort: tok_at::<NumeralSort>(tokens, 3).unwrap_or_default(),
-            value: tok_at::<u8>(tokens, 4).map(u16::from).unwrap_or(0),
-        }),
-        PartOfSpeech::Adv => PartEntry::Adv(tok_at::<Comparison>(tokens, 1).unwrap_or_default()),
-        PartOfSpeech::V => PartEntry::Verb(VerbEntry {
-            con: decn_at(tokens, 1)?,
-            kind: tok_at::<VerbKind>(tokens, 3).unwrap_or_default(),
-        }),
-        _ => return None,
-    };
-    Some(part)
-}
+        /// The [`PartEntry`] a `POS <fields…>` token list describes.
+        fn part_from_tokens(tokens: &[&str]) -> Option<PartEntry> {
+            Some(match tokens.first()?.parse::<PartOfSpeech>().ok()? {
+                PartOfSpeech::N => PartEntry::Noun(NounEntry {
+                    decl: decn_at(tokens, 1)?,
+                    gender: tok_at::<Gender>(tokens, 3)?,
+                    kind: tok_at::<NounKind>(tokens, 4).unwrap_or_default(),
+                }),
+                PartOfSpeech::Pron => PartEntry::Pron(PronounEntry {
+                    decl: decn_at(tokens, 1)?,
+                    kind: tok_at::<PronounKind>(tokens, 3).unwrap_or_default(),
+                }),
+                PartOfSpeech::Pack => PartEntry::Pack(PronounEntry {
+                    decl: decn_at(tokens, 1)?,
+                    kind: tok_at::<PronounKind>(tokens, 3).unwrap_or_default(),
+                }),
+                PartOfSpeech::Adj => PartEntry::Adj(AdjectiveEntry {
+                    decl: decn_at(tokens, 1)?,
+                    co: tok_at::<Comparison>(tokens, 3).unwrap_or_default(),
+                }),
+                PartOfSpeech::Num => PartEntry::Num(NumeralEntry {
+                    decl: decn_at(tokens, 1)?,
+                    sort: tok_at::<NumeralSort>(tokens, 3).unwrap_or_default(),
+                    value: tok_at::<u8>(tokens, 4).map_or(0, u16::from),
+                }),
+                PartOfSpeech::Adv => {
+                    PartEntry::Adv(tok_at::<Comparison>(tokens, 1).unwrap_or_default())
+                }
+                PartOfSpeech::V => PartEntry::Verb(VerbEntry {
+                    con: decn_at(tokens, 1)?,
+                    kind: tok_at::<VerbKind>(tokens, 3).unwrap_or_default(),
+                }),
+                _ => return None,
+            })
+        }
 
-/// Parse a suffix addon's entry-fields line: `Root RootKey TargetPOS <fields…>
-/// TargetKey`.
-fn parse_suffix(addon_idx: usize, addon: &AddonEntry) -> Option<SuffixData> {
-    let tokens: Vec<&str> = addon.entry_line.split_whitespace().collect();
-    if tokens.len() < 4 {
-        return None;
-    }
-    let root: PartOfSpeech = tokens[0].parse().ok()?;
-    let root_key: u8 = tokens[1].parse().ok()?;
-    let target_key: u8 = tokens[tokens.len() - 1].parse().ok()?;
-    let target: PartEntry = part_from_tokens(&tokens[2..tokens.len() - 1])?;
-    let connect: Option<char> = addon.connect.chars().next();
-    Some(SuffixData {
-        addon_idx,
-        fix: addon.text.clone(),
-        connect,
-        root,
-        root_key,
-        target,
-        target_key,
-    })
-}
-
-/// Strip a suffix from a candidate stem, returning the base stem (which keeps the
-/// connect character) if it was present — Ada `Subtract_Suffix`.
-fn subtract_suffix(stem: &str, sfx: &SuffixData) -> Option<String> {
-    let z: usize = sfx.fix.len();
-    if stem.len() <= z {
-        return None;
-    }
-    let tail: &str = &stem[stem.len() - z..];
-    if fold(tail) != fold(&sfx.fix) {
-        return None;
-    }
-    if let Some(connect) = sfx.connect {
-        let before: char = stem[..stem.len() - z].chars().next_back()?;
-        if before != connect {
+        let tokens: Vec<&str> = addon.entry_line.split_whitespace().collect();
+        if tokens.len() < 4 {
             return None;
         }
+        Some(SuffixData {
+            addon_idx,
+            fix: addon.text.clone(),
+            connect: addon.connect.chars().next(),
+            root: tokens[0].parse().ok()?,
+            root_key: tokens[1].parse().ok()?,
+            target: part_from_tokens(&tokens[2..tokens.len() - 1])?,
+            target_key: tokens[tokens.len() - 1].parse().ok()?,
+        })
     }
-    Some(stem[..stem.len() - z].to_string())
+
+    /// Strip this suffix from a candidate stem, returning the base stem (which
+    /// keeps the connect character) if it was present — Ada `Subtract_Suffix`.
+    fn subtract(&self, stem: &str) -> Option<String> {
+        let z: usize = self.fix.len();
+        if stem.len() <= z || fold(&stem[stem.len() - z..]) != fold(&self.fix) {
+            return None;
+        }
+        if let Some(connect) = self.connect {
+            if stem[..stem.len() - z].chars().next_back()? != connect {
+                return None;
+            }
+        }
+        Some(stem[..stem.len() - z].to_string())
+    }
 }
 
 /// The loaded data and the indexes built over it.
@@ -250,11 +299,30 @@ pub struct Db {
     /// by the analysis).
     pub uniques_count: usize,
     /// The English-to-Latin index, built on first use.
-    english: std::sync::OnceLock<crate::english::EnglishIndex>,
+    english: OnceLock<EnglishIndex>,
 }
 
 impl Db {
-    /// Build the database and indexes from the four data-file contents.
+    /// Build the database and indexes from the four data-file contents
+    /// (`INFLECTS.LAT`, `DICTLINE.GEN`, `ADDONS.LAT`, `UNIQUES.LAT`).
+    ///
+    /// # Errors
+    /// The [`DataError`] of the first file that does not parse.
+    ///
+    /// ```
+    /// use words_core::engine::Db;
+    /// // Two first-declension endings, one noun, the `-que` enclitic, no uniques.
+    /// let db: Db = Db::from_sources(
+    ///     "N     1 1 NOM S C  1 1 a         X A\nN     1 1 GEN S C  2 2 ae        X A\n",
+    ///     "puell              puell                                                    N      1 1 F P          X X X B O girl; maiden;\n",
+    ///     "TACKON que\nX\n-que = and (enclitic, translated before attached word);\n",
+    ///     "",
+    /// )
+    /// .expect("valid data");
+    /// assert_eq!((db.inflections.len(), db.entries.len(), db.addons.len()), (2, 1, 1));
+    ///
+    /// assert!(Db::from_sources("N     1 1 NOM", "", "", "").is_err());
+    /// ```
     pub fn from_sources(
         inflects_text: &str,
         dictline_text: &str,
@@ -265,7 +333,6 @@ impl Db {
         let (entries, ada_means): (Vec<DictionaryEntry>, Vec<String>) =
             dict::parse_with_ada_meanings(dictline_text)?;
         let addons: Vec<AddonEntry> = addons::parse(addons_text)?;
-        let uniques_count: usize = crate::data::uniques::parse(uniques_text)?.len();
 
         // `makeinfl` builds each ending's list by prepending as it reads the
         // file, so the Ada tries inflections of one ending in reverse file
@@ -296,18 +363,18 @@ impl Db {
         // Enclitic tackons in the fixed priority order the Ada uses.
         let enclitics: Vec<usize> = ["que", "ne", "ve", "est"]
             .iter()
-            .filter_map(|&text| {
+            .filter_map(|&text: &&str| {
                 addons
                     .iter()
-                    .position(|a| a.kind == AddonKind::Tackon && a.text == text)
+                    .position(|a: &AddonEntry| a.kind == AddonKind::Tackon && a.text == text)
             })
             .collect();
 
         let suffixes: Vec<SuffixData> = addons
             .iter()
             .enumerate()
-            .filter(|(_, a)| a.kind == AddonKind::Suffix)
-            .filter_map(|(i, a)| parse_suffix(i, a))
+            .filter(|(_, a): &(usize, &AddonEntry)| a.kind == AddonKind::Suffix)
+            .filter_map(|(i, a): (usize, &AddonEntry)| SuffixData::parse(i, a))
             .collect();
 
         Ok(Db {
@@ -320,39 +387,98 @@ impl Db {
             enclitics,
             suffixes,
             ada_means,
-            uniques_count,
-            english: std::sync::OnceLock::new(),
+            uniques_count: uniques::parse(uniques_text)?.len(),
+            english: OnceLock::new(),
         })
     }
 
-    /// How many (stem, entry) pairs the stem index holds.
+    /// How many (stem, entry) pairs the stem index holds: one per non-empty
+    /// stem of each entry.
+    ///
+    /// ```
+    /// # use words_core::engine::Db;
+    /// # let db: Db = Db::from_sources(
+    /// #     "N     1 1 NOM S C  1 1 a         X A\nN     1 1 GEN S C  2 2 ae        X A\n",
+    /// #     "puell              puell                                                    N      1 1 F P          X X X B O girl; maiden;\n",
+    /// #     "TACKON que\nX\n-que = and (enclitic, translated before attached word);\n",
+    /// #     "",
+    /// # )
+    /// # .expect("valid data");
+    /// // `puell` is the entry's first and second stem.
+    /// assert_eq!(db.stem_count(), 2);
+    /// ```
+    #[must_use]
     pub fn stem_count(&self) -> usize {
         self.stem_index.values().map(Vec::len).sum()
     }
 
     /// The English-to-Latin index (Ada `EWDSFILE.GEN`), built from the
     /// dictionary the first time it is needed.
-    pub fn english(&self) -> &crate::english::EnglishIndex {
+    ///
+    /// ```
+    /// # use words_core::engine::Db;
+    /// # let db: Db = Db::from_sources(
+    /// #     "N     1 1 NOM S C  1 1 a         X A\nN     1 1 GEN S C  2 2 ae        X A\n",
+    /// #     "puell              puell                                                    N      1 1 F P          X X X B O girl; maiden;\n",
+    /// #     "TACKON que\nX\n-que = and (enclitic, translated before attached word);\n",
+    /// #     "",
+    /// # )
+    /// # .expect("valid data");
+    /// // The null record the Ada file starts with, then "girl". The Ada `makeefil`
+    /// // never writes its last run, so "maiden" is not in the index.
+    /// assert_eq!(db.english().len(), 2);
+    /// ```
+    #[must_use]
+    pub fn english(&self) -> &EnglishIndex {
         self.english
-            .get_or_init(|| crate::english::EnglishIndex::build(&self.entries, &self.ada_means))
+            .get_or_init(|| EnglishIndex::build(&self.entries, &self.ada_means))
     }
 
     /// The text the Ada `Search_English` prints for an English word, restricted
     /// to a part of speech (`PartOfSpeech::X` for any).
+    ///
+    /// ```
+    /// use words_core::types::PartOfSpeech;
+    /// # use words_core::engine::Db;
+    /// # let db: Db = Db::from_sources(
+    /// #     "N     1 1 NOM S C  1 1 a         X A\nN     1 1 GEN S C  2 2 ae        X A\n",
+    /// #     "puell              puell                                                    N      1 1 F P          X X X B O girl; maiden;\n",
+    /// #     "TACKON que\nX\n-que = and (enclitic, translated before attached word);\n",
+    /// #     "",
+    /// # )
+    /// # .expect("valid data");
+    /// assert!(db.search_english("girl", PartOfSpeech::X).contains("puella, puellae"));
+    /// assert_eq!(db.search_english("girl", PartOfSpeech::V), "No Match\n");
+    /// assert_eq!(db.search_english("maiden", PartOfSpeech::X), "No Match\n");
+    /// ```
+    #[must_use]
     pub fn search_english(&self, word: &str, pofs: PartOfSpeech) -> String {
         self.english()
             .search(&self.entries, &self.ada_means, word, pofs)
     }
 
     /// Load the database from a directory holding the four data files.
-    pub fn load_from_dir(dir: &std::path::Path) -> std::io::Result<Self> {
-        let read = |name: &str| std::fs::read_to_string(dir.join(name));
-        let inflects_text: String = read("INFLECTS.LAT")?;
-        let dictline_text: String = read("DICTLINE.GEN")?;
-        let addons_text: String = read("ADDONS.LAT")?;
-        let uniques_text: String = read("UNIQUES.LAT")?;
-        Self::from_sources(&inflects_text, &dictline_text, &addons_text, &uniques_text)
-            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))
+    ///
+    /// # Errors
+    /// The I/O error of a file that cannot be read, or an `InvalidData` error
+    /// carrying the [`DataError`] of one that does not parse.
+    ///
+    /// ```
+    /// use words_core::engine::{self, Db};
+    /// let db: Db = Db::load_from_dir(&engine::find_datadir()).expect("the data files");
+    /// assert!(db.entries.len() > 39_000);
+    /// assert!(Db::load_from_dir(std::path::Path::new("/nonexistent")).is_err());
+    /// ```
+    pub fn load_from_dir(dir: &Path) -> std::io::Result<Self> {
+        let read =
+            |name: &str| -> std::io::Result<String> { std::fs::read_to_string(dir.join(name)) };
+        Self::from_sources(
+            &read("INFLECTS.LAT")?,
+            &read("DICTLINE.GEN")?,
+            &read("ADDONS.LAT")?,
+            &read("UNIQUES.LAT")?,
+        )
+        .map_err(|e: DataError| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))
     }
 
     /// Candidate (stem, inflection) pairs for a word: the whole word against the
@@ -363,17 +489,15 @@ impl Db {
         if n == 0 {
             return out;
         }
-        if n <= crate::types::MAX_STEM_SIZE {
+        if n <= MAX_STEM_SIZE {
             for &i in &self.blank_inflections {
                 out.push((word.to_string(), &self.inflections[i]));
             }
         }
-        let max_z: usize = crate::types::MAX_ENDING_SIZE.min(n);
-        for z in 1..=max_z {
-            let ending: &str = &word[n - z..];
-            if let Some(idxs) = self.ending_index.get(&fold(ending)) {
+        for z in 1..=MAX_ENDING_SIZE.min(n) {
+            if let Some(idxs) = self.ending_index.get(&fold(&word[n - z..])) {
                 let stem: &str = &word[..n - z];
-                if stem.len() <= crate::types::MAX_STEM_SIZE {
+                if stem.len() <= MAX_STEM_SIZE {
                     for &i in idxs {
                         out.push((stem.to_string(), &self.inflections[i]));
                     }
@@ -403,36 +527,12 @@ impl Db {
                     _ => {}
                 }
 
-                let inf_pos: PartOfSpeech = inf.qual.pos();
-                let key_ok: bool = key_le(pdl_key, inf.key)
-                    || (pdl_key == 0
-                        && matches!(
-                            pdl_pos,
-                            PartOfSpeech::N | PartOfSpeech::Adj | PartOfSpeech::V
-                        )
-                        && (inf.key == 1 || inf.key == 2));
-                if !key_ok {
+                if !key_matches(pdl_key, inf.key, pdl_pos) || pdl_pos != eff_part(inf.qual.pos()) {
                     continue;
                 }
-                if pdl_pos != eff_part(inf_pos) {
-                    continue;
+                if let Some(qual) = merge_quality(part, pdl_key, inf) {
+                    out.push(general_parse(stem, inf, qual, e_idx));
                 }
-
-                let Some(qual) = merge_quality(part, pdl_key, inf) else {
-                    continue;
-                };
-                out.push(ParseRecord {
-                    stem: stem.clone(),
-                    ir: InflectionRecord {
-                        qual,
-                        key: inf.key,
-                        ending: inf.ending.clone(),
-                        age: inf.age,
-                        freq: inf.freq,
-                    },
-                    dict_kind: DictionaryKind::General,
-                    mnpc: e_idx,
-                });
             }
         }
         out
@@ -441,10 +541,30 @@ impl Db {
     /// Analyze a single word (no enclitic handling), returning ordered, de-duped
     /// analyses — the Ada `Word`. If the direct dictionary search finds nothing,
     /// fall back to suffix application (the Ada "fixes" path).
+    ///
+    /// ```
+    /// use words_core::records::{ParseRecord, Quality};
+    /// use words_core::types::Case;
+    /// # use words_core::engine::Db;
+    /// # let db: Db = Db::from_sources(
+    /// #     "N     1 1 NOM S C  1 1 a         X A\nN     1 1 GEN S C  2 2 ae        X A\n",
+    /// #     "puell              puell                                                    N      1 1 F P          X X X B O girl; maiden;\n",
+    /// #     "TACKON que\nX\n-que = and (enclitic, translated before attached word);\n",
+    /// #     "",
+    /// # )
+    /// # .expect("valid data");
+    /// let parses: Vec<ParseRecord> = db.word("Puellae");
+    /// assert_eq!(parses.len(), 1);
+    /// assert_eq!((parses[0].stem.as_str(), parses[0].ir.ending.as_str()), ("puell", "ae"));
+    /// assert!(matches!(parses[0].ir.qual, Quality::Noun(m) if m.case == Case::Gen));
+    ///
+    /// // No enclitic handling here: that is `analyze`.
+    /// assert!(db.word("puellaque").is_empty());
+    /// ```
+    #[must_use]
     pub fn word(&self, raw: &str) -> Vec<ParseRecord> {
-        let w: String = raw.to_lowercase();
-        let sl = self.run_inflections(&w);
-        let mut pa = self.reduce(&sl);
+        let sl: Vec<(String, &InflectionRecord)> = self.run_inflections(&raw.to_lowercase());
+        let mut pa: Vec<ParseRecord> = self.reduce(&sl);
         if !pa.is_empty() {
             order_stems(&mut pa);
             dedup_stems(&mut pa);
@@ -464,7 +584,7 @@ impl Db {
         for sfx in &self.suffixes {
             let mut results: Vec<ParseRecord> = Vec::new();
             for (stem, inf) in sl {
-                let Some(base) = subtract_suffix(stem, sfx) else {
+                let Some(base) = sfx.subtract(stem) else {
                     continue;
                 };
                 let Some(hits) = self.stem_index.get(&fold(&base)) else {
@@ -472,53 +592,22 @@ impl Db {
                 };
                 for &(e_idx, key) in hits {
                     let part: &PartEntry = &self.entries[e_idx].part;
-                    if !pos_le(part.pos(), sfx.root) || !root_key_ok(key, sfx.root_key, part.pos())
+                    if !pos_le(part.pos(), sfx.root)
+                        || !key_matches(key, sfx.root_key, part.pos())
+                        || !key_matches(sfx.target_key, inf.key, sfx.target.pos())
+                        || sfx.target.pos() != eff_part(inf.qual.pos())
                     {
                         continue;
                     }
-                    let tpos: PartOfSpeech = sfx.target.pos();
-                    let key_ok: bool = key_le(sfx.target_key, inf.key)
-                        || (sfx.target_key == 0
-                            && matches!(
-                                tpos,
-                                PartOfSpeech::N | PartOfSpeech::Adj | PartOfSpeech::V
-                            )
-                            && (inf.key == 1 || inf.key == 2));
-                    if !key_ok || tpos != eff_part(inf.qual.pos()) {
-                        continue;
+                    if let Some(qual) = merge_quality(&sfx.target, sfx.target_key, inf) {
+                        results.push(general_parse(stem, inf, qual, e_idx));
                     }
-                    let Some(qual) = merge_quality(&sfx.target, sfx.target_key, inf) else {
-                        continue;
-                    };
-                    results.push(ParseRecord {
-                        stem: stem.clone(),
-                        ir: InflectionRecord {
-                            qual,
-                            key: inf.key,
-                            ending: inf.ending.clone(),
-                            age: inf.age,
-                            freq: inf.freq,
-                        },
-                        dict_kind: DictionaryKind::General,
-                        mnpc: e_idx,
-                    });
                 }
             }
             if !results.is_empty() {
                 order_stems(&mut results);
                 dedup_stems(&mut results);
-                out.push(ParseRecord {
-                    stem: sfx.fix.clone(),
-                    ir: InflectionRecord {
-                        qual: Quality::Suffix,
-                        key: 0,
-                        ending: String::new(),
-                        age: crate::types::Age::X,
-                        freq: crate::types::Frequency::X,
-                    },
-                    dict_kind: DictionaryKind::Addons,
-                    mnpc: sfx.addon_idx,
-                });
+                out.push(addon_parse(&sfx.fix, Quality::Suffix, sfx.addon_idx));
                 out.extend(results);
             }
         }
@@ -528,8 +617,29 @@ impl Db {
     /// Analyze a word including enclitic (`-que`/`-ne`/`-ve`/`-est`) handling —
     /// the Ada `Word` followed by `Enclitic`. On a hit the tackon analysis is
     /// prepended, then the base-word analyses follow.
+    ///
+    /// ```
+    /// use words_core::records::{ParseRecord, Quality};
+    /// # use words_core::engine::Db;
+    /// # let db: Db = Db::from_sources(
+    /// #     "N     1 1 NOM S C  1 1 a         X A\nN     1 1 GEN S C  2 2 ae        X A\n",
+    /// #     "puell              puell                                                    N      1 1 F P          X X X B O girl; maiden;\n",
+    /// #     "TACKON que\nX\n-que = and (enclitic, translated before attached word);\n",
+    /// #     "",
+    /// # )
+    /// # .expect("valid data");
+    /// let parses: Vec<ParseRecord> = db.analyze("puellaque");
+    /// assert_eq!((parses[0].ir.qual, parses[0].stem.as_str()), (Quality::Tackon, "que"));
+    /// assert_eq!(parses[1].ir.ending, "a");
+    ///
+    /// // A word that ends in an enclitic's letters but parses without it keeps
+    /// // its own analysis, and one that parses neither way has none.
+    /// assert_eq!(db.analyze("puella").len(), 1);
+    /// assert!(db.analyze("que").is_empty());
+    /// ```
+    #[must_use]
     pub fn analyze(&self, raw: &str) -> Vec<ParseRecord> {
-        let pa = self.word(raw);
+        let pa: Vec<ParseRecord> = self.word(raw);
         let w: String = raw.to_lowercase();
 
         // If the plain word already parsed, only `que` is retried; else all four.
@@ -541,22 +651,10 @@ impl Db {
         for &addon_idx in self.enclitics.iter().take(limit) {
             let tackon: &str = &self.addons[addon_idx].text;
             if let Some(base) = subtract_tackon(&w, tackon) {
-                let base_pa = self.word(&base);
+                let base_pa: Vec<ParseRecord> = self.word(&base);
                 if !base_pa.is_empty() {
-                    let tackon_pr = ParseRecord {
-                        stem: tackon.to_string(),
-                        ir: InflectionRecord {
-                            qual: Quality::Tackon,
-                            key: 0,
-                            ending: String::new(),
-                            age: crate::types::Age::X,
-                            freq: crate::types::Frequency::X,
-                        },
-                        dict_kind: DictionaryKind::Addons,
-                        mnpc: addon_idx,
-                    };
-                    let mut combined: Vec<ParseRecord> = Vec::with_capacity(base_pa.len() + 1);
-                    combined.push(tackon_pr);
+                    let mut combined: Vec<ParseRecord> =
+                        vec![addon_parse(tackon, Quality::Tackon, addon_idx)];
                     combined.extend(base_pa);
                     return combined;
                 }
@@ -579,6 +677,12 @@ fn subtract_tackon(word: &str, tackon: &str) -> Option<String> {
 /// Build the merged analysis quality for a dictionary part + candidate
 /// inflection, or `None` if the declension/gender/comparison guards reject it.
 fn merge_quality(part: &PartEntry, pdl_key: u8, inf: &InflectionRecord) -> Option<Quality> {
+    /// Gender containment as redefined locally inside `Reduce_Stem_List`:
+    /// true if `right == left`, or `right == C` with `left /= N`, or `right == X`.
+    fn gender_le(left: Gender, right: Gender) -> bool {
+        right == left || (right == Gender::C && left != Gender::N) || right == Gender::X
+    }
+
     match (part, &inf.qual) {
         (PartEntry::Noun(n), Quality::Noun(m)) => {
             if decn_le(n.decl, m.decl) && gender_le(n.gender, m.gender) {
@@ -645,8 +749,7 @@ fn merge_quality(part: &PartEntry, pdl_key: u8, inf: &InflectionRecord) -> Optio
             }
         }
         (PartEntry::Adv(co), Quality::Adv(m)) => {
-            let ok: bool = comparison_le(*co, *m) || *m == Comparison::X || *co == Comparison::X;
-            if ok {
+            if comparison_le(*co, *m) || *m == Comparison::X || *co == Comparison::X {
                 let com: Comparison =
                     if matches!(co, Comparison::Pos | Comparison::Comp | Comparison::Super) {
                         *co
@@ -710,7 +813,6 @@ fn merge_quality(part: &PartEntry, pdl_key: u8, inf: &InflectionRecord) -> Optio
 
 /// The intra-POS ordering tuple for the Ada `Quality_Record "<"`.
 fn qual_sort_key(q: &Quality) -> (u8, Vec<u8>) {
-    let pos: u8 = q.pos().ord();
     let sub: Vec<u8> = match q {
         Quality::Noun(m) | Quality::Pron(m) | Quality::Pack(m) | Quality::Supine(m) => vec![
             m.decl.which,
@@ -755,7 +857,7 @@ fn qual_sort_key(q: &Quality) -> (u8, Vec<u8>) {
         Quality::Prep(c) => vec![c.ord()],
         _ => vec![],
     };
-    (pos, sub)
+    (q.pos().ord(), sub)
 }
 
 /// Ada `Quality_Record "<"` (`Inflections_Package`).
@@ -767,7 +869,7 @@ pub(crate) fn qual_less(left: &Quality, right: &Quality) -> bool {
 /// ascending. A stable sort reproduces the Ada bubble sort for records the
 /// comparator treats as equal.
 fn order_stems(pa: &mut [ParseRecord]) {
-    pa.sort_by(|a, b| {
+    pa.sort_by(|a: &ParseRecord, b: &ParseRecord| {
         (
             a.mnpc,
             a.ir.ending.len(),
@@ -785,25 +887,7 @@ fn order_stems(pa: &mut [ParseRecord]) {
 
 /// Ada `Array_Stems`: drop consecutive records with the same quality and MNPC.
 fn dedup_stems(pa: &mut Vec<ParseRecord>) {
-    pa.dedup_by(|a, b| a.ir.qual == b.ir.qual && a.mnpc == b.mnpc);
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn fold_folds_u_v_and_i_j() {
-        assert_eq!(fold("VIR"), "uir");
-        assert_eq!(fold("jam"), "iam");
-    }
-
-    #[test]
-    fn subtract_tackon_strips_que() {
-        assert_eq!(
-            subtract_tackon("multusque", "que"),
-            Some("multus".to_string())
-        );
-        assert_eq!(subtract_tackon("multa", "que"), None);
-    }
+    pa.dedup_by(|a: &mut ParseRecord, b: &mut ParseRecord| {
+        a.ir.qual == b.ir.qual && a.mnpc == b.mnpc
+    });
 }

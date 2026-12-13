@@ -6,6 +6,33 @@
 //! [`Display`] impls emit the exact token the Ada `Enumeration_IO.Put` writes
 //! (the variant name upper-cased), and [`FromStr`](std::str::FromStr) parses
 //! those same tokens, so the enums round-trip through the text data files.
+//!
+//! Every enum gets the same generated methods; with [`Case`] as the example:
+//!
+//! ```
+//! use words_core::types::{Case, Mood, ParseEnumError, Tense, Voice};
+//!
+//! // The first variant is `X` and is the default.
+//! assert_eq!(Case::default(), Case::X);
+//!
+//! // `token`, `Display` and `FromStr` agree on the Ada token, for every variant.
+//! for tok in ["X", "NOM", "VOC", "GEN", "LOC", "DAT", "ABL", "ACC"] {
+//!     let case: Case = tok.parse().expect("a Case token");
+//!     assert_eq!((case.token(), case.to_string().as_str()), (tok, tok));
+//! }
+//! assert_eq!(
+//!     (Tense::Pres.token(), Voice::Active.token(), Mood::Imp.token()),
+//!     ("PRES", "ACTIVE", "IMP")
+//! );
+//!
+//! // `ord` is the position in the Ada declaration, which the Ada `<` compares.
+//! assert_eq!((Case::X.ord(), Case::Nom.ord(), Case::Acc.ord()), (0, 1, 7));
+//!
+//! // An unknown token names the enum and the token.
+//! let err: ParseEnumError = "ZZZ".parse::<Case>().expect_err("not a Case token");
+//! assert_eq!((err.kind, err.token.as_str()), ("Case", "ZZZ"));
+//! assert_eq!(err.to_string(), "invalid Case token \"ZZZ\"");
+//! ```
 
 use std::fmt;
 use std::str::FromStr;
@@ -35,21 +62,21 @@ macro_rules! latin_enum {
         $name:ident { $first:ident => $first_tok:literal $(, $variant:ident => $tok:literal)* $(,)? }
     ) => {
         $(#[$meta])*
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
         pub enum $name {
             #[doc = "all / none / unknown"]
+            #[default]
             $first,
-            $($variant,)*
-        }
-
-        impl Default for $name {
-            fn default() -> Self {
-                $name::$first
-            }
+            $(
+                #[doc = concat!("The Ada `", $tok, "`.")]
+                $variant,
+            )*
         }
 
         impl $name {
-            /// The Ada `Enumeration_IO` token for this value.
+            /// The Ada `Enumeration_IO` token for this value (example in the
+            /// [module docs](crate::types)).
+            #[must_use]
             pub const fn token(self) -> &'static str {
                 match self {
                     $name::$first => $first_tok,
@@ -58,19 +85,11 @@ macro_rules! latin_enum {
             }
 
             /// The 0-based position in the Ada declaration order, used to
-            /// reproduce the Ada enum orderings (`<`, `<=`) that drive sorting.
-            pub fn ord(self) -> u8 {
-                let mut i: u8 = 0;
-                if matches!(self, $name::$first) {
-                    return i;
-                }
-                $(
-                    i += 1;
-                    if matches!(self, $name::$variant) {
-                        return i;
-                    }
-                )*
-                i
+            /// reproduce the Ada enum orderings (`<`, `<=`) that drive sorting
+            /// (example in the [module docs](crate::types)).
+            #[must_use]
+            pub const fn ord(self) -> u8 {
+                self as u8
             }
         }
 
@@ -103,7 +122,7 @@ latin_enum! {
     ///
     /// ```
     /// use words_core::types::PartOfSpeech;
-    /// assert_eq!("ADJ".parse::<PartOfSpeech>().unwrap(), PartOfSpeech::Adj);
+    /// assert_eq!("ADJ".parse::<PartOfSpeech>(), Ok(PartOfSpeech::Adj));
     /// assert_eq!(PartOfSpeech::V.to_string(), "V");
     /// assert_eq!(PartOfSpeech::Tackon.token(), "TACKON");
     /// ```
@@ -143,7 +162,7 @@ latin_enum! {
     ///
     /// ```
     /// use words_core::types::Case;
-    /// assert_eq!("NOM".parse::<Case>().unwrap(), Case::Nom);
+    /// assert_eq!("NOM".parse::<Case>(), Ok(Case::Nom));
     /// ```
     Case {
         X => "X",
@@ -402,6 +421,14 @@ pub struct Decn {
 
 impl Decn {
     /// Construct a declension/conjugation code.
+    ///
+    /// ```
+    /// use words_core::types::Decn;
+    /// let second_declension: Decn = Decn::new(2, 1);
+    /// assert_eq!((second_declension.which, second_declension.var), (2, 1));
+    /// assert_eq!(Decn::default(), Decn::new(0, 0));
+    /// ```
+    #[must_use]
     pub const fn new(which: u8, var: u8) -> Self {
         Decn { which, var }
     }
@@ -424,37 +451,3 @@ pub const MAX_STEM_SIZE: usize = 18;
 pub const MAX_MEANING_SIZE: usize = 80;
 /// Maximum ending length (Ada `Max_Ending_Size`).
 pub const MAX_ENDING_SIZE: usize = 7;
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn first_variant_is_default_and_x() {
-        assert_eq!(PartOfSpeech::default(), PartOfSpeech::X);
-        assert_eq!(Case::default(), Case::X);
-        assert_eq!(Gender::default().token(), "X");
-    }
-
-    #[test]
-    fn tokens_round_trip() {
-        for tok in ["X", "NOM", "VOC", "GEN", "LOC", "DAT", "ABL", "ACC"] {
-            let parsed: Case = tok.parse().unwrap();
-            assert_eq!(parsed.to_string(), tok);
-        }
-    }
-
-    #[test]
-    fn verb_morphology_tokens() {
-        assert_eq!(Tense::Pres.token(), "PRES");
-        assert_eq!(Voice::Active.token(), "ACTIVE");
-        assert_eq!(Mood::Imp.token(), "IMP");
-    }
-
-    #[test]
-    fn unknown_token_errors() {
-        let err = "ZZZ".parse::<Case>().unwrap_err();
-        assert_eq!(err.kind, "Case");
-        assert_eq!(err.token, "ZZZ");
-    }
-}

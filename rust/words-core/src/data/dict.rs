@@ -60,21 +60,19 @@ impl<'a> Cursor<'a> {
     }
 
     fn next_enum<T: FromStr>(&mut self) -> Result<T, DataError> {
-        let tok = self.next_tok()?;
+        let tok: &str = self.next_tok()?;
         tok.parse::<T>()
             .map_err(|_| self.err(format!("invalid token {tok:?}")))
     }
 
     fn next_int<T: FromStr>(&mut self) -> Result<T, DataError> {
-        let tok = self.next_tok()?;
+        let tok: &str = self.next_tok()?;
         tok.parse::<T>()
             .map_err(|_| self.err(format!("expected integer, got {tok:?}")))
     }
 
     fn next_decn(&mut self) -> Result<Decn, DataError> {
-        let which = self.next_int::<u8>()?;
-        let var = self.next_int::<u8>()?;
-        Ok(Decn::new(which, var))
+        Ok(Decn::new(self.next_int::<u8>()?, self.next_int::<u8>()?))
     }
 
     /// The remaining text from the current position, trimmed of surrounding
@@ -84,9 +82,10 @@ impl<'a> Cursor<'a> {
     }
 }
 
-/// Parse the part-specific entry fields for a part of speech.
-fn parse_part(pos: PartOfSpeech, c: &mut Cursor) -> Result<PartEntry, DataError> {
-    let part = match pos {
+/// Parse the part-specific entry fields for a part of speech (the Ada
+/// `Part_Entry_IO.Get`).
+fn parse_part(pos: PartOfSpeech, c: &mut Cursor<'_>) -> Result<PartEntry, DataError> {
+    Ok(match pos {
         PartOfSpeech::N => PartEntry::Noun(NounEntry {
             decl: c.next_decn()?,
             gender: c.next_enum::<Gender>()?,
@@ -122,31 +121,63 @@ fn parse_part(pos: PartOfSpeech, c: &mut Cursor) -> Result<PartEntry, DataError>
         PartOfSpeech::Suffix => PartEntry::Suffix,
         // Vpar and Supine never appear as dictionary entries.
         PartOfSpeech::Vpar | PartOfSpeech::Supine | PartOfSpeech::X => PartEntry::X,
-    };
-    Ok(part)
+    })
 }
 
 /// Parse a single dictionary line, or `None` for a blank line.
 ///
+/// # Errors
+/// A [`DataError`] naming the line when it is too short to hold the stems and
+/// part of speech, or a field is missing or invalid.
+///
 /// ```
 /// use words_core::data::dict::parse_line;
-/// use words_core::records::PartEntry;
-/// use words_core::types::{Gender, NounKind, Decn};
+/// use words_core::records::{DictionaryEntry, NounEntry, PartEntry, VerbEntry};
+/// use words_core::types::{Area, Comparison, Decn, Frequency, Gender, NounKind, VerbKind};
 ///
-/// let line = "vir                vir                                                      N      2 3 M P          X X X A X man; husband; hero;";
-/// let e = parse_line(line, 1).unwrap().unwrap();
-/// assert_eq!(e.stems[0], "vir");
-/// assert_eq!(e.stems[1], "vir");
-/// assert_eq!(e.stems[2], "");
-/// match e.part {
-///     PartEntry::Noun(n) => {
-///         assert_eq!(n.decl, Decn::new(2, 3));
-///         assert_eq!(n.gender, Gender::M);
-///         assert_eq!(n.kind, NounKind::P);
-///     }
-///     other => panic!("{other:?}"),
-/// }
-/// assert_eq!(e.mean, "man; husband; hero;");
+/// let noun: DictionaryEntry = parse_line(
+///     "vir                vir                                                      N      2 3 M P          X X X A X man; husband; hero;",
+///     1,
+/// )
+/// .expect("valid")
+/// .expect("an entry");
+/// assert_eq!(noun.stems, ["vir", "vir", "", ""]);
+/// assert_eq!(
+///     noun.part,
+///     PartEntry::Noun(NounEntry { decl: Decn::new(2, 3), gender: Gender::M, kind: NounKind::P })
+/// );
+/// assert_eq!(noun.mean, "man; husband; hero;");
+///
+/// let verb: DictionaryEntry = parse_line(
+///     "vir                vir                viru               zzz                V      2 1 X            X X X B X be green or verdant;",
+///     1,
+/// )
+/// .expect("valid")
+/// .expect("an entry");
+/// assert_eq!(verb.stems, ["vir", "vir", "viru", "zzz"]);
+/// assert_eq!(verb.part, PartEntry::Verb(VerbEntry { con: Decn::new(2, 1), kind: VerbKind::X }));
+/// assert_eq!(verb.tran.freq, Frequency::B);
+///
+/// let adv: DictionaryEntry = parse_line(
+///     "multo                                                                       ADV    POS              X X X D X much, by much;",
+///     1,
+/// )
+/// .expect("valid")
+/// .expect("an entry");
+/// assert_eq!(adv.part, PartEntry::Adv(Comparison::Pos));
+///
+/// // A leading `|` in the meaning is kept (the formatter strips it for display).
+/// let virtus: DictionaryEntry = parse_line(
+///     "virtus             virtut                                                   N      3 1 F T          E E X C R |army; host;",
+///     1,
+/// )
+/// .expect("valid")
+/// .expect("an entry");
+/// assert_eq!(virtus.mean, "|army; host;");
+/// assert_eq!(virtus.tran.area, Area::E);
+///
+/// assert!(parse_line("   ", 2).expect("valid").is_none());
+/// assert!(parse_line("vir", 3).is_err());
 /// ```
 pub fn parse_line(line: &str, line_no: usize) -> Result<Option<DictionaryEntry>, DataError> {
     Ok(parse_line_with_offset(line, line_no)?.map(|(entry, _)| entry))
@@ -173,43 +204,49 @@ fn parse_line_with_offset(
         let start: usize = n * STEM_WIDTH;
         line[start..start + STEM_WIDTH].trim().to_string()
     };
-    let stems: [String; 4] = [stem(0), stem(1), stem(2), stem(3)];
 
-    let mut c: Cursor = Cursor::new(&line[POS_COL..], line_no);
-    let pos: PartOfSpeech = c.next_enum::<PartOfSpeech>()?;
-    let part: PartEntry = parse_part(pos, &mut c)?;
-
-    let tran: TranslationRecord = TranslationRecord {
-        age: c.next_enum::<Age>()?,
-        area: c.next_enum::<Area>()?,
-        geo: c.next_enum::<Geo>()?,
-        freq: c.next_enum::<Frequency>()?,
-        source: c.next_enum::<Source>()?,
-    };
-    let mean: String = c.rest().to_string();
-    let after_source: usize = POS_COL + c.pos;
-
+    // The fields are read in line order: struct and tuple expressions evaluate
+    // their fields in the order written.
+    let mut c: Cursor<'_> = Cursor::new(&line[POS_COL..], line_no);
     Ok(Some((
         DictionaryEntry {
-            stems,
-            part,
-            tran,
-            mean,
+            stems: [stem(0), stem(1), stem(2), stem(3)],
+            part: parse_part(c.next_enum::<PartOfSpeech>()?, &mut c)?,
+            tran: TranslationRecord {
+                age: c.next_enum::<Age>()?,
+                area: c.next_enum::<Area>()?,
+                geo: c.next_enum::<Geo>()?,
+                freq: c.next_enum::<Frequency>()?,
+                source: c.next_enum::<Source>()?,
+            },
+            mean: c.rest().to_string(),
         },
-        after_source,
+        POS_COL + c.pos,
     )))
 }
 
 /// Parse the whole `DICTLINE.GEN` contents into dictionary entries, preserving
 /// file order (the Ada MNPC is a 1-based index into this sequence).
+///
+/// # Errors
+/// The first line's [`DataError`], as [`parse_line`] reports it.
+///
+/// ```
+/// use words_core::data::dict::parse;
+/// use words_core::records::DictionaryEntry;
+/// let entries: Vec<DictionaryEntry> = parse(
+///     "multo                                                                       ADV    POS              X X X D X much, by much;\n\n",
+/// )
+/// .expect("valid");
+/// assert_eq!(entries.len(), 1);
+/// assert_eq!(entries[0].stems[0], "multo");
+/// ```
 pub fn parse(contents: &str) -> Result<Vec<DictionaryEntry>, DataError> {
-    let mut entries: Vec<DictionaryEntry> = Vec::new();
-    for (idx, line) in contents.lines().enumerate() {
-        if let Some(entry) = parse_line(line, idx + 1)? {
-            entries.push(entry);
-        }
-    }
-    Ok(entries)
+    contents
+        .lines()
+        .enumerate()
+        .filter_map(|(idx, line): (usize, &str)| parse_line(line, idx + 1).transpose())
+        .collect()
 }
 
 /// The width of the Ada `Meaning_Type` (`Max_Meaning_Size`).
@@ -223,10 +260,15 @@ pub const MAX_MEANING_SIZE: usize = 80;
 /// to 80 bytes, and is not padded. The English word extractor depends on those
 /// details, because it keys on the last character of the meaning.
 ///
+/// # Errors
+/// The first line's [`DataError`], as [`parse_line`] reports it.
+///
 /// ```
 /// use words_core::data::dict::parse_with_ada_meanings;
-/// let line = "multo                                                                       ADV    POS              X X X D X much, by much;\r\n";
-/// let (entries, means) = parse_with_ada_meanings(line).unwrap();
+/// use words_core::records::DictionaryEntry;
+/// let line: &str = "multo                                                                       ADV    POS              X X X D X much, by much;\r\n";
+/// let (entries, means): (Vec<DictionaryEntry>, Vec<String>) =
+///     parse_with_ada_meanings(line).expect("valid");
 /// assert_eq!(entries[0].mean, "much, by much;");
 /// assert_eq!(means[0], "much, by much;\r");
 /// ```
@@ -235,8 +277,7 @@ pub fn parse_with_ada_meanings(
 ) -> Result<(Vec<DictionaryEntry>, Vec<String>), DataError> {
     let mut entries: Vec<DictionaryEntry> = Vec::new();
     let mut means: Vec<String> = Vec::new();
-    let raw_lines: Vec<&str> = contents.split_terminator('\n').collect();
-    for (idx, raw) in raw_lines.iter().enumerate() {
+    for (idx, raw) in contents.split_terminator('\n').enumerate() {
         let line: &str = raw.strip_suffix('\r').unwrap_or(raw);
         if let Some((entry, after_source)) = parse_line_with_offset(line, idx + 1)? {
             let start: usize = (after_source + 1).min(raw.len());
@@ -246,44 +287,4 @@ pub fn parse_with_ada_meanings(
         }
     }
     Ok((entries, means))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::records::PartEntry;
-
-    #[test]
-    fn parses_verb_with_four_stems() {
-        let line = "vir                vir                viru               zzz                V      2 1 X            X X X B X be green or verdant;";
-        let e = parse_line(line, 1).unwrap().unwrap();
-        assert_eq!(e.stems, ["vir", "vir", "viru", "zzz"]);
-        match e.part {
-            PartEntry::Verb(v) => {
-                assert_eq!(v.con, Decn::new(2, 1));
-                assert_eq!(v.kind, VerbKind::X);
-            }
-            other => panic!("{other:?}"),
-        }
-        assert_eq!(e.tran.freq, Frequency::B);
-        assert_eq!(e.mean, "be green or verdant;");
-    }
-
-    #[test]
-    fn parses_adv() {
-        let line = "multo                                                                       ADV    POS              X X X D X much, by much;";
-        let e = parse_line(line, 1).unwrap().unwrap();
-        assert_eq!(e.stems[0], "multo");
-        assert_eq!(e.part, PartEntry::Adv(Comparison::Pos));
-        assert_eq!(e.tran.freq, Frequency::D);
-        assert_eq!(e.mean, "much, by much;");
-    }
-
-    #[test]
-    fn preserves_pipe_in_meaning() {
-        let line = "virtus             virtut                                                   N      3 1 F T          E E X C R |army; host;";
-        let e = parse_line(line, 1).unwrap().unwrap();
-        assert_eq!(e.mean, "|army; host;");
-        assert_eq!(e.tran.area, Area::E);
-    }
 }

@@ -21,7 +21,8 @@ typedef struct Db Db;
 
 /*
  * Open a database from `datadir` (a directory holding INFLECTS.LAT, DICTLINE.GEN,
- * ADDONS.LAT, UNIQUES.LAT). If `datadir` is NULL, the current directory and its
+ * ADDONS.LAT, UNIQUES.LAT). If `datadir` is NULL, the environment variable
+ * WHITAKERS_WORDS_DATADIR is used if set; otherwise the current directory and its
  * ancestors are searched for INFLECTS.LAT. Returns NULL on error.
  * Free the result with words_db_close().
  */

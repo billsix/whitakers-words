@@ -1,0 +1,4 @@
+# rustfmt settings (the Rust coding standard). The standard also names
+# imports_granularity, format_macro_matchers and hex_literal_case; they are
+# unstable, and the stable rustfmt in the image ignores them with a warning.
+max_width = 100

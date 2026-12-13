@@ -12,10 +12,10 @@
 //! output to a file, and compounds with `sum`/`esse` (the Ada `Used_Next_Word`).
 //! Such lines are parsed as Latin.
 
-use crate::data::addons::AddonKind;
+use crate::data::addons::{AddonEntry, AddonKind};
 use crate::engine::Db;
-use crate::format::format_word;
-use crate::sweep::{list_sweep, Swept};
+use crate::format;
+use crate::sweep::{self, Swept};
 use crate::types::PartOfSpeech;
 
 /// Which way the program translates (Ada `Language_Type`).
@@ -46,11 +46,6 @@ pub struct Session<'a> {
     language: Language,
     after_blank: bool,
     finished: bool,
-}
-
-/// Is the line empty or all spaces (Ada `Trim (Line) = ""`, spaces only)?
-fn is_blank(line: &str) -> bool {
-    line.bytes().all(|c: u8| c == b' ')
 }
 
 /// Split an input line into words as the Ada does: cut at the first `--`
@@ -95,6 +90,7 @@ pub fn make_words(line: &str) -> Vec<String> {
 /// assert_eq!(input_word("qvae."), "quae");
 /// assert_eq!(input_word("QVAE"), "QUAE");
 /// ```
+#[must_use]
 pub fn input_word(word: &str) -> String {
     let mut bytes: Vec<u8> = word.strip_suffix('.').unwrap_or(word).as_bytes().to_vec();
     for i in 0..bytes.len().saturating_sub(1) {
@@ -110,12 +106,23 @@ pub fn input_word(word: &str) -> String {
 /// One word's output as the Ada `List_Stems` prints it, less its final
 /// newline: the swept analyses (or the `UNKNOWN` line when none are left),
 /// then `*` when the sweep trimmed any.
+///
+/// ```
+/// use words_core::session::render_word;
+/// # use words_core::engine::{self, Db};
+/// # let db: Db = Db::load_from_dir(&engine::find_datadir()).expect("the data files");
+/// assert_eq!(
+///     render_word(&db, "zzzq").trim_end(),
+///     "zzzq                             ========   UNKNOWN"
+/// );
+/// assert!(render_word(&db, "gentis").ends_with("\n*"));
+/// ```
 pub fn render_word(db: &Db, word: &str) -> String {
-    let swept: Swept = list_sweep(db, db.analyze(word));
+    let swept: Swept = sweep::list_sweep(db, db.analyze(word));
     let mut out: String = if swept.pa.is_empty() {
         unknown_line(word)
     } else {
-        format_word(db, &swept.pa)
+        format::format_word(db, &swept.pa)
     };
     if swept.trimmed {
         out.push('*');
@@ -141,6 +148,16 @@ fn unknown_line(word: &str) -> String {
 /// The analyses of every word of a Latin line, each followed by a blank line,
 /// as the Ada prints them for one line (also its whole output for words given
 /// on the command line).
+///
+/// ```
+/// use words_core::session::{parse_latin_line, render_word};
+/// # use words_core::engine::{self, Db};
+/// # let db: Db = Db::load_from_dir(&engine::find_datadir()).expect("the data files");
+/// assert_eq!(
+///     parse_latin_line(&db, "amat, zzzq. -- a comment"),
+///     format!("{}\n{}\n", render_word(&db, "amat"), render_word(&db, "zzzq"))
+/// );
+/// ```
 pub fn parse_latin_line(db: &Db, line: &str) -> String {
     let mut out: String = String::new();
     for word in make_words(line) {
@@ -155,29 +172,54 @@ pub fn parse_latin_line(db: &Db, line: &str) -> String {
 /// speech from the trimmed line starting just past the word's own length).
 ///
 /// ```no_run
-/// # let db = words_core::engine::Db::load_from_dir(std::path::Path::new(".")).unwrap();
+/// # use words_core::engine::{find_datadir, Db};
+/// # let db: Db = Db::load_from_dir(&find_datadir()).expect("the data files");
 /// let text: String = words_core::session::parse_english_line(&db, "grain N");
 /// ```
 pub fn parse_english_line(db: &Db, line: &str) -> String {
-    let words: Vec<String> = make_words(line);
-    let Some(first) = words.first() else {
+    let Some(first) = make_words(line).into_iter().next() else {
         return String::new();
     };
-    let word: String = input_word(first);
-    let trimmed: &str = line.trim_matches(' ');
-    let rest: &str = trimmed.get(word.len()..).unwrap_or("");
-    let token: String = rest
+    let word: String = input_word(&first);
+    let pofs: PartOfSpeech = line
+        .trim_matches(' ')
+        .get(word.len()..)
+        .unwrap_or("")
         .trim_start_matches(' ')
         .chars()
         .take_while(|c: &char| c.is_ascii_alphanumeric() || *c == '_')
         .collect::<String>()
-        .to_ascii_uppercase();
-    let pofs: PartOfSpeech = token.parse::<PartOfSpeech>().unwrap_or(PartOfSpeech::X);
+        .to_ascii_uppercase()
+        .parse()
+        .unwrap_or(PartOfSpeech::X);
     db.search_english(&word, pofs)
 }
 
 impl<'a> Session<'a> {
-    /// A new session, translating Latin to English.
+    /// A new session, translating Latin to English. Feed it lines; two blank
+    /// lines in a row end it.
+    ///
+    /// ```
+    /// use words_core::session::{Language, Session};
+    /// # use words_core::engine::{self, Db};
+    /// # let db: Db = Db::load_from_dir(&engine::find_datadir()).expect("the data files");
+    /// let mut session: Session<'_> = Session::new(&db);
+    /// assert!(session.start().ends_with("\n=>"));
+    /// assert_eq!(session.language(), Language::LatinToEnglish);
+    ///
+    /// assert_eq!(
+    ///     session.feed_line("~E"),
+    ///     "Language changed to ENGLISH_TO_LATIN\n\
+    ///      Input a single English word (+ part of speech - N, ADJ, V, PREP, . .. )\n\n=>"
+    /// );
+    /// assert_eq!(session.language(), Language::EnglishToLatin);
+    ///
+    /// assert_eq!(session.feed_line(""), "Blank exits =>");
+    /// assert!(!session.is_finished());
+    /// assert_eq!(session.feed_line(""), "\n");
+    /// assert!(session.is_finished());
+    /// assert_eq!(session.feed_line("amat"), "");
+    /// ```
     pub fn new(db: &'a Db) -> Self {
         Session {
             db,
@@ -187,26 +229,34 @@ impl<'a> Session<'a> {
         }
     }
 
-    /// The current translation direction.
+    /// The current translation direction (example on [`Session::new`]).
+    #[must_use]
     pub fn language(&self) -> Language {
         self.language
     }
 
-    /// Whether the session has ended (two blank lines in a row).
+    /// Whether the session has ended (two blank lines in a row; example on
+    /// [`Session::new`]).
+    #[must_use]
     pub fn is_finished(&self) -> bool {
         self.finished
     }
 
     /// The text printed before the first line is read: the banner and the
-    /// first prompt.
+    /// first prompt (example on [`Session::new`]).
+    #[must_use]
     pub fn start(&self) -> String {
         let db: &Db = self.db;
-        let count =
-            |kind: AddonKind| -> usize { db.addons.iter().filter(|a| a.kind == kind).count() };
+        let count = |kind: AddonKind| -> usize {
+            db.addons
+                .iter()
+                .filter(|a: &&AddonEntry| a.kind == kind)
+                .count()
+        };
         let packons: usize = db
             .addons
             .iter()
-            .filter(|a| {
+            .filter(|a: &&AddonEntry| {
                 let toks: Vec<&str> = a.entry_line.split_whitespace().collect();
                 a.kind == AddonKind::Tackon
                     && toks.first() == Some(&"PACK")
@@ -217,7 +267,7 @@ impl<'a> Session<'a> {
         let tickons: usize = db
             .addons
             .iter()
-            .filter(|a| {
+            .filter(|a: &&AddonEntry| {
                 a.kind == AddonKind::Prefix
                     && a.entry_line.split_whitespace().next() == Some("PACK")
             })
@@ -267,12 +317,14 @@ impl<'a> Session<'a> {
 
     /// Handle one input line (without its `\n`) and return what the program
     /// prints in response, up to and including the next prompt. After the
-    /// session has finished this returns an empty string.
+    /// session has finished this returns an empty string (example on
+    /// [`Session::new`]).
     pub fn feed_line(&mut self, line: &str) -> String {
         if self.finished {
             return String::new();
         }
-        if is_blank(line) {
+        // Empty or all spaces (Ada `Trim (Line) = ""`, spaces only).
+        if line.bytes().all(|c: u8| c == b' ') {
             if self.after_blank {
                 self.finished = true;
                 return "\n".to_string();
@@ -287,6 +339,15 @@ impl<'a> Session<'a> {
     }
 
     /// What the program prints when input ends before two blank lines.
+    ///
+    /// ```
+    /// use words_core::session::Session;
+    /// # use words_core::engine::{self, Db};
+    /// # let db: Db = Db::load_from_dir(&engine::find_datadir()).expect("the data files");
+    /// let mut session: Session<'_> = Session::new(&db);
+    /// assert!(session.finish().starts_with("Raised END_ERROR"));
+    /// assert_eq!(session.finish(), "");
+    /// ```
     pub fn finish(&mut self) -> String {
         if self.finished {
             return String::new();
@@ -341,8 +402,17 @@ impl<'a> Session<'a> {
 
 /// Run a whole session over `input` (lines separated by `\n`) and return the
 /// complete transcript, as `bin/words < input` prints it.
+///
+/// ```
+/// use words_core::session::{self, Session};
+/// # use words_core::engine::{self, Db};
+/// # let db: Db = Db::load_from_dir(&engine::find_datadir()).expect("the data files");
+/// let transcript: String = session::run(&db, "amat\n\n\n");
+/// assert!(transcript.starts_with(&Session::new(&db).start()));
+/// assert!(transcript.ends_with("=>Blank exits =>\n"));
+/// ```
 pub fn run(db: &Db, input: &str) -> String {
-    let mut session: Session = Session::new(db);
+    let mut session: Session<'_> = Session::new(db);
     let mut out: String = session.start();
     for line in input.split_terminator('\n') {
         out.push_str(&session.feed_line(line));

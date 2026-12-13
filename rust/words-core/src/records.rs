@@ -4,8 +4,8 @@
 //! tie the inflection and dictionary data together.
 
 use crate::types::{
-    Age, Area, Case, Comparison, Decn, Frequency, Gender, Geo, NounKind, Number, NumeralSort,
-    PartOfSpeech, PronounKind, Source, TenseVoiceMood, VerbKind,
+    Age, Area, Case, Comparison, Decn, DictionaryKind, Frequency, Gender, Geo, NounKind, Number,
+    NumeralSort, PartOfSpeech, PronounKind, Source, TenseVoiceMood, VerbKind,
 };
 
 /// Morphology shared by noun, pronoun, packon and supine forms.
@@ -126,6 +126,7 @@ impl Quality {
     /// assert_eq!(Quality::Noun(NounMorph::default()).pos(), PartOfSpeech::N);
     /// assert_eq!(Quality::X.pos(), PartOfSpeech::X);
     /// ```
+    #[must_use]
     pub fn pos(&self) -> PartOfSpeech {
         match self {
             Quality::X => PartOfSpeech::X,
@@ -249,6 +250,14 @@ pub enum PartEntry {
 
 impl PartEntry {
     /// The part of speech this entry belongs to.
+    ///
+    /// ```
+    /// use words_core::records::{PartEntry, VerbEntry};
+    /// use words_core::types::{Comparison, PartOfSpeech};
+    /// assert_eq!(PartEntry::Verb(VerbEntry::default()).pos(), PartOfSpeech::V);
+    /// assert_eq!(PartEntry::Adv(Comparison::Pos).pos(), PartOfSpeech::Adv);
+    /// ```
+    #[must_use]
     pub fn pos(&self) -> PartOfSpeech {
         match self {
             PartEntry::X => PartOfSpeech::X,
@@ -308,7 +317,7 @@ pub struct ParseRecord {
     /// The inflection that produced the form.
     pub ir: InflectionRecord,
     /// Which dictionary the entry came from.
-    pub dict_kind: crate::types::DictionaryKind,
+    pub dict_kind: DictionaryKind,
     /// Index of the dictionary entry (the Ada MNPC).
     pub mnpc: usize,
 }

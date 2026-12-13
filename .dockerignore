@@ -1,0 +1,9 @@
+# The build context is the repository root, which holds large untracked trees
+# (rust/target/ reaches gigabytes; obj/, lib/, bin/ and the *.GEN cache from the Ada
+# build). The Dockerfile reads only the files re-included below, so this is an
+# allowlist: everything else stays out of the context a remote builder uploads.
+*
+!entrypoint/01-install-base.sh
+!entrypoint/install-mdformat.sh
+!entrypoint/mdformat-requirements.txt
+!entrypoint/dotfiles/.extrabashrc

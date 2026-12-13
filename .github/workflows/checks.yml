@@ -1,0 +1,47 @@
+# Check-only CI for this fork's work (the Rust port and the container build), on
+# every push and pull request.
+#
+# CI is a thin wrapper over the make/Dockerfile system: each job checks out and runs
+# `make <target>`, and all logic lives in the Makefile, so the same command runs
+# locally (`make ci-local` runs every job here). CONTAINER_CMD picks podman when it is
+# installed, else docker, so the targets run on the ubuntu-latest runner (Docker) and
+# on the maintainer's podman host alike. Each target builds the image first.
+#
+# These jobs never modify the repository: `make check-format` runs the formatters in
+# the disposable checkout and then fails on any `git diff`; nothing commits or pushes.
+#
+# ci.yml and build-platforms.yml are upstream's (github.com/mk270/whitakers-words):
+# native Ada builds on Linux, macOS and Windows. checkout is pinned @v5 (Node 24).
+name: checks
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  # rustfmt over the port and mdformat over the Markdown.
+  format:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: make check-format
+        run: make check-format
+
+  # The Rust gate (fmt --check, clippy -D warnings with the workspace lints, cargo
+  # test with its doctests), then the C ABI linked from C.
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: make check
+        run: make check
+      - name: make c-smoke
+        run: make c-smoke
+
+  # The Ada build and its fixtures (the oracle), then the Rust tests, in the image.
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: make test
+        run: make test

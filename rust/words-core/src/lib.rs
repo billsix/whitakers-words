@@ -8,6 +8,18 @@
 //! surface is a Rust library plus a C ABI ([`cabi`]); [`session`] reproduces the
 //! interactive `words` program.
 //!
+//! Load the data once, then analyze words:
+//!
+//! ```
+//! use words_core::engine::{self, Db};
+//! use words_core::session;
+//!
+//! let db: Db = Db::load_from_dir(&engine::find_datadir()).expect("the data files");
+//! let text: String = session::render_word(&db, "amat");
+//! assert!(text.starts_with("am.at                V      1 1 PRES ACTIVE  IND 3 S"));
+//! assert!(text.contains("amo, amare, amavi, amatus  V (1st)"));
+//! ```
+//!
 //! See `tasks/port-ada-to-rust-core-library-and-cli.md` in the repository for the
 //! port plan and the byte-parity acceptance strategy.
 
