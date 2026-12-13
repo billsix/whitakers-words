@@ -1,94 +1,84 @@
 # Conform the Dockerfile, Makefile and entrypoint to the container-template contract
 
-**Status:** in progress
-**Priority:** 3 **Difficulty:** 3
-**Created:** 2026-12-13 (William Emerison Six <billsix@gmail.com>)
-**Next:** `tasks/add-github-ci-checks.md` (its `check-format` and `ci-local` targets are
-defined there, on top of this task's Makefile)
+**Status:** done, 2026-12-13 (William Emerison Six <billsix@gmail.com> asked for it and
+left the calls to discretion; every decision is logged below)
 
-## BLUF
+The repository's `Dockerfile`, `Makefile`, `entrypoint/` and ignore files were compared
+against the maintainer's container-per-project template contract
+(github.com/billsix/dotfiles `.ai-coding-conventions.personal.template.md`, with
+github.com/billsix/geometricalgebra and github.com/billsix/Programming3DComputerGraphics
+as the conformant examples). Eight differences were accidental and were fixed; six are
+deliberate and are recorded below. The two CI-facing targets the contract also names
+(`check-format`, `ci-local`) were done in `tasks/add-github-ci-checks.md`.
 
-Compare this repository's `Dockerfile`, `Makefile`, `entrypoint/` and ignore files against the
-maintainer's container-per-project template contract, list every difference, and fix the
-accidental ones (deliberate variations are kept and recorded). Done means every item below is
-fixed or recorded as deliberate, and `make image`, `make check`, `make c-smoke`, `make test`
-and `make format` pass on the conformed files.
+## Fixed
 
-## Context (read first)
+1. **Fedora 44 → 45** (`FROM registry.fedoraproject.org/fedora:45`; `CLAUDE.md` and the
+   Dockerfile comment too). The new image has rustc 1.100, GNAT 16.2 and gprbuild 26, so
+   the workspace `rust-version` moved from 1.99 to 1.100. That keeps the MSRV rule from
+   `tasks/archive/2026/12/13/apply-rust-coding-standard.md`: the toolchain in the image,
+   the only one the code is tested on.
+2. **`01-install-base.sh` is bind-mounted** into the `RUN` that executes it instead of
+   being `COPY`'d (one mount, no relabel option).
+3. **`shell-exec`** has no prerequisites. It tests that the image exists
+   (`REQUIRE_IMAGE`), guards an empty invocation in make (so `CMD` may hold `|` and
+   `"`), and takes `SCRIPT=<repo-relative path>` as well as `CMD=` through
+   `SHELL_EXEC_ARGS`.
+4. **`TMUX_MOUNT` and `GITCONFIG_MOUNT`** in `FILES_TO_MOUNT`, with the `readlink -f`
+   idiom.
+5. **`help`** pads target names to 30 columns.
+6. **Markdown is formatted by mdformat at 88 columns.**
+   - `entrypoint/install-mdformat.sh`, `mdformat-requirements.txt`, `format-markdown.sh`
+     and `.mdformat.toml` were copied from geometricalgebra.
+   - A bind-mounted `RUN` installs mdformat into `/opt/mdformat`.
+   - `format.sh` ends with the Markdown step.
+   - `.mdformat.toml` excludes the upstream `README.md`.
+   - The first `make format` rewrapped `CLAUDE.md` and every task and reference doc (26
+     files).
+   - mdformat joins consecutive lines into one paragraph, so it had merged the
+     `**Status:**` / `**Priority:**` / … header lines of the four open task docs. Those
+     headers now have one field per paragraph, as geometricalgebra's task docs do.
+7. **`format.sh` accumulates its exit status** across the rustfmt and mdformat steps. It
+   now runs from the repository root, inside the container or on the host.
+8. **`.dockerignore`**, an allowlist of the four files the build reads. The context
+   otherwise holds `rust/target/`, which grows to gigabytes, plus the Ada build output.
 
-- The contract: github.com/billsix/dotfiles `.ai-coding-conventions.personal.template.md`
-  ("Makefile contract", "Dockerfile contract", "Host-agnostic setup", "entrypoint contract",
-  "Quick conformance check"). Its rationale and the `shell-exec` worked example:
-  github.com/billsix/runClaudeInContainer `tasks/reference/shell-exec-and-container-template.md`.
-  Conformant examples: github.com/billsix/geometricalgebra and
-  github.com/billsix/Programming3DComputerGraphics.
-- This project's files: `Dockerfile` (28 lines), `Makefile` (115 lines, with an `in_container`
-  helper the delegating targets share), `entrypoint/{01-install-base.sh,format.sh,shell.sh}`,
-  `entrypoint/dotfiles/.extrabashrc`, `.gitignore`.
-- `.github/workflows/{ci.yml,build-platforms.yml}` and `README.md` are upstream's
-  (github.com/mk270/whitakers-words); they are not this task's to change.
+## Deliberate, kept
 
-## Differences found (2026-12-13)
+- **No `ENTRYPOINT`**: every target passes `--entrypoint /bin/bash` (a contract
+  variant).
+- **No build at image time.** The image holds the toolchains. The project's own source
+  is built from the bind mount at run time (the contract's "live source"). The workspace
+  has no third-party crates to fetch. No image `RUN` gates on tests, so the "build
+  everything at image creation" rule does not apply: it exists to keep compile time out
+  of test gates.
+- **No feature flags or `MINIMAL_IMAGE`:** nothing in the image is optional. That leaves
+  one install script and no `ARG`s, which the contract counts as conformance.
+- **`shell: image`** stays. The contract sets no prerequisite rule for `shell`.
+- **No Emacs config and no format-on-exit hook:** both are optional tiers.
+- **The `in_container` helper** shared by the delegating targets is project structure,
+  not a contract item.
 
-Accidental (to fix):
+## Notes for the contract owner
 
-1. **Base image is Fedora 44**; the contract's invariant is `fedora:45`. `CLAUDE.md` and the
-   Dockerfile comment say 44 too.
-2. **`01-install-base.sh` is `COPY`'d** into the image; build-only scripts are bind-mounted
-   into the `RUN` that runs them (one `--mount=type=bind` per script, no relabel option).
-3. **`shell-exec` depends on `image`** and has no `SCRIPT=` form. The contract: no
-   prerequisites, a `$(REQUIRE_IMAGE)` test that the image exists, the empty-invocation guard
-   tested by make (`$(if $(strip $(SCRIPT)$(CMD)),,$(error …))`), and
-   `SHELL_EXEC_ARGS = -c 'cd $(REPO_MOUNT) && $(if $(CMD),$(CMD),exec bash $(SCRIPT))'`.
-4. **No conditional host-config mounts** (`TMUX_MOUNT`, `GITCONFIG_MOUNT`) in
-   `FILES_TO_MOUNT`.
-5. **`help` pads target names to 16 columns**; the contract's one-liner uses 30.
-6. **Markdown is not formatted.** The contract has every project run mdformat at 88 columns:
-   `entrypoint/install-mdformat.sh`, `mdformat-requirements.txt`, `format-markdown.sh` and the
-   root `.mdformat.toml` copied byte-identical from github.com/billsix/runClaudeInContainer,
-   installed by one bind-mounted `RUN`, and `format.sh` ending with
-   `bash entrypoint/format-markdown.sh || status=1`. Upstream-authored Markdown goes in the
-   toml's `exclude`.
-7. **`format.sh` would mask a failed step** once it runs two tools; it needs the
-   `status=0; … || status=1; exit $status` shape.
-8. **No `.dockerignore`**, although the build context holds large untracked trees
-   (`rust/target/` reaches gigabytes; `obj/`, `lib/`, `bin/`, the `*.GEN` cache).
+- **The canonical mdformat files and `ci_local.py` were not in the mounted
+  runClaudeInContainer checkout.** That checkout's newest commit is 2026-12-02. The
+  mdformat files came from geometricalgebra, after `cmp` showed they match
+  Programming3DComputerGraphics.
+- **geometricalgebra's `tools/ci_local.py` has drifted from the canonical.** Its ruff
+  gate reformatted three wrapped calls, so it differs from Programming3DComputerGraphics
+  and from runClaudeInContainer `tasks/reference/ci_local.py`, which match each other.
+- **`REQUIRE_IMAGE` uses `$(CONTAINER_CMD) image exists`,** which is podman-only; Docker
+  has no `image exists` subcommand. Under docker, `shell-exec` would report the image
+  missing. No CI job here uses `shell-exec`.
 
-Deliberate, kept:
+## Verification
 
-- **No `ENTRYPOINT`;** every target passes `--entrypoint /bin/bash` (a contract variant).
-- **No build at image time.** The image carries the toolchains only. The project's own source
-  is built from the bind mount at run time (the "live source" half of the contract), the Rust
-  workspace has no third-party crates to fetch, and no image `RUN` gates on tests, so the
-  "build everything at image creation" rule (which protects test gates from compile time) does
-  not apply.
-- **No feature flags or `MINIMAL_IMAGE`:** nothing in the image is optional, so there is one
-  install script and no `ARG`s (conformance, per the contract).
-- **`shell: image`** stays: the contract states no prerequisite rule for `shell`, and the
-  interactive shell rebuilding first is what `make shell` has always done here.
-- **No Emacs config, no format-on-exit hook:** both are optional tiers.
-- **The `in_container` helper** for the delegating targets is project-local structure, not a
-  contract item.
-
-Belongs to `tasks/add-github-ci-checks.md`, not here: `check-format` and `ci-local` (the
-contract's CI-facing targets).
-
-## Plan
-
-1. Dockerfile: `fedora:45`; bind-mount `01-install-base.sh`; one bind-mounted `RUN` for
-   mdformat.
-2. Makefile: `shell-exec` per the contract, `REQUIRE_IMAGE`, `TMUX_MOUNT`/`GITCONFIG_MOUNT`,
-   `help` width 30, mount `format-markdown.sh`.
-3. Copy the four mdformat files byte-identical; `format.sh` accumulates status and runs it.
-4. `.dockerignore` as an allowlist of the files the build reads.
-5. Rebuild the image, run every gate, run `make format` (it will reflow this repository's own
-   Markdown once), update `CLAUDE.md`.
-
-## Decisions
-
-(Under the maintainer's "use your discretion", 2026-12-13.)
-
-- The upstream `.github/workflows/*` stay untouched; this project's own CI goes in a new file
-  (next task).
-- `README.md` is upstream-authored (github.com/mk270/whitakers-words), so it goes in
-  `.mdformat.toml`'s `exclude`; `CLAUDE.md` and `tasks/**` are this fork's and are formatted.
+- `make image` built the Fedora 45 image (nested podman, about 25 minutes, mostly
+  package downloads).
+- On it, these all passed:
+  - `make check`: fmt, clippy `-D warnings`, 3 unit tests, 44 doctests, the integration
+    tests;
+  - `make c-smoke`;
+  - `make test`: the five Ada fixtures, then the Rust tests;
+  - `make format`: a second run changed nothing.

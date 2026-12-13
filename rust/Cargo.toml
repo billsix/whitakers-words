@@ -5,7 +5,7 @@ members = ["words-core", "words"]
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.99"
+rust-version = "1.100"
 license = "LicenseRef-Whitaker-public-domain"
 repository = "https://github.com/billsix/whitakers-words"
 
