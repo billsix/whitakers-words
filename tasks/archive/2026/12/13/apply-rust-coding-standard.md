@@ -13,7 +13,7 @@ fixture inputs, `10_aeneid` included.
 ## What the audit found and what was done
 
 Discovery used the scripts in `tasks/adhoc/apply-rust-coding-standard/` (removed when the task
-was archived; see git history). `lint-worklist.sh` ran clippy with the standard's lints on,
+was archived; they are in commit a8a5c9f). `lint-worklist.sh` ran clippy with the standard's lints on,
 `discover.sh` ran ripgrep for the review-only rules, and two heuristic finders handled the Locals
 rules. Their `data/` snapshots were the before-state.
 

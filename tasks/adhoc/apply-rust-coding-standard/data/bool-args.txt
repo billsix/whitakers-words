@@ -1,1 +1,0 @@
-rust/words-core/tests/fixtures.rs:55:    while lines.last().map(|l| l.is_empty()).unwrap_or(false) {

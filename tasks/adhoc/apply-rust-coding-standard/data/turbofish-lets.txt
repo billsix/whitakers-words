@@ -1,3 +1,0 @@
-rust/words-core/src/types.rs:456:        let err = "ZZZ".parse::<Case>().unwrap_err();
-rust/words-core/src/data/dict.rs:75:        let which = self.next_int::<u8>()?;
-rust/words-core/src/data/dict.rs:76:        let var = self.next_int::<u8>()?;

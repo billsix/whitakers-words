@@ -1,2 +1,0 @@
-rust/words-core/tests/english.rs:42:    lines.sort_by(|a: &String, b: &String| a.as_bytes().cmp(b.as_bytes()));
-rust/words-core/tests/english.rs:47:        .position(|(got, want): (&String, &&str)| got != want);
