@@ -77,7 +77,21 @@ pub unsafe extern "C" fn words_render(db: *const Db, word: *const c_char) -> *mu
     with_word(db, word, |db, w| format_word(db, &db.analyze(w)))
 }
 
-/// Free a string returned by [`words_analyze_json`] or [`words_render`]. Null is
+/// Look up an English word in the English-to-Latin index, returning the text
+/// the `~E` mode prints (free with [`words_string_free`]), or null on error.
+/// `query` is what a user would type there: a word, optionally followed by a
+/// part of speech (`"grain"`, `"grain N"`). The index is built on the first
+/// call for a handle.
+///
+/// # Safety
+/// `db` must be a live handle; `query` a valid NUL-terminated C string.
+#[no_mangle]
+pub unsafe extern "C" fn words_search_english(db: *const Db, query: *const c_char) -> *mut c_char {
+    with_word(db, query, crate::session::parse_english_line)
+}
+
+/// Free a string returned by [`words_analyze_json`], [`words_render`] or
+/// [`words_search_english`]. Null is
 /// ignored.
 ///
 /// # Safety
@@ -253,9 +267,33 @@ mod tests {
     }
 
     #[test]
+    fn c_abi_search_english() {
+        let dir = CString::new(repo_root().to_str().unwrap()).unwrap();
+        let query = CString::new("grain N").unwrap();
+        unsafe {
+            let db = words_db_open(dir.as_ptr());
+            assert!(!db.is_null(), "words_db_open returned null");
+            let text_ptr = words_search_english(db, query.as_ptr());
+            assert!(!text_ptr.is_null());
+            let text = CStr::from_ptr(text_ptr).to_str().unwrap();
+            assert!(
+                text.starts_with("\nfrumentum, frumenti  N (2nd) N"),
+                "{text}"
+            );
+            assert!(
+                !text.contains("ADJ"),
+                "the N filter let an adjective through: {text}"
+            );
+            words_string_free(text_ptr);
+            words_db_close(db);
+        }
+    }
+
+    #[test]
     fn c_abi_is_null_tolerant() {
         unsafe {
             assert!(words_analyze_json(ptr::null(), ptr::null()).is_null());
+            assert!(words_search_english(ptr::null(), ptr::null()).is_null());
             words_string_free(ptr::null_mut());
             words_db_close(ptr::null_mut());
         }

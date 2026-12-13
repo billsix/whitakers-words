@@ -101,7 +101,7 @@ fn key_le(left: u8, right: u8) -> bool {
 
 /// Part-of-speech containment, Ada `"<=" (Part_Of_Speech_Type)`:
 /// `right == left`, or `left == Pack && right == Pron`, or `right == X`.
-fn pos_le(left: PartOfSpeech, right: PartOfSpeech) -> bool {
+pub(crate) fn pos_le(left: PartOfSpeech, right: PartOfSpeech) -> bool {
     right == left
         || (left == PartOfSpeech::Pack && right == PartOfSpeech::Pron)
         || right == PartOfSpeech::X
@@ -243,6 +243,14 @@ pub struct Db {
     enclitics: Vec<usize>,
     /// Parsed suffixes, in `ADDONS.LAT` order (the order they are tried).
     suffixes: Vec<SuffixData>,
+    /// Each entry's meaning as the Ada tools hold it (parallel to `entries`;
+    /// see [`dict::parse_with_ada_meanings`]).
+    pub ada_means: Vec<String>,
+    /// How many `UNIQUES.LAT` entries there are (the uniques are not yet used
+    /// by the analysis).
+    pub uniques_count: usize,
+    /// The English-to-Latin index, built on first use.
+    english: std::sync::OnceLock<crate::english::EnglishIndex>,
 }
 
 impl Db {
@@ -251,11 +259,13 @@ impl Db {
         inflects_text: &str,
         dictline_text: &str,
         addons_text: &str,
-        _uniques_text: &str,
+        uniques_text: &str,
     ) -> Result<Self, DataError> {
         let inflections: Vec<InflectionRecord> = inflects::parse(inflects_text)?;
-        let entries: Vec<DictionaryEntry> = dict::parse(dictline_text)?;
+        let (entries, ada_means): (Vec<DictionaryEntry>, Vec<String>) =
+            dict::parse_with_ada_meanings(dictline_text)?;
         let addons: Vec<AddonEntry> = addons::parse(addons_text)?;
+        let uniques_count: usize = crate::data::uniques::parse(uniques_text)?.len();
 
         let mut ending_index: HashMap<String, Vec<usize>> = HashMap::new();
         let mut blank_inflections: Vec<usize> = Vec::new();
@@ -305,7 +315,29 @@ impl Db {
             addons,
             enclitics,
             suffixes,
+            ada_means,
+            uniques_count,
+            english: std::sync::OnceLock::new(),
         })
+    }
+
+    /// How many (stem, entry) pairs the stem index holds.
+    pub fn stem_count(&self) -> usize {
+        self.stem_index.values().map(Vec::len).sum()
+    }
+
+    /// The English-to-Latin index (Ada `EWDSFILE.GEN`), built from the
+    /// dictionary the first time it is needed.
+    pub fn english(&self) -> &crate::english::EnglishIndex {
+        self.english
+            .get_or_init(|| crate::english::EnglishIndex::build(&self.entries, &self.ada_means))
+    }
+
+    /// The text the Ada `Search_English` prints for an English word, restricted
+    /// to a part of speech (`PartOfSpeech::X` for any).
+    pub fn search_english(&self, word: &str, pofs: PartOfSpeech) -> String {
+        self.english()
+            .search(&self.entries, &self.ada_means, word, pofs)
     }
 
     /// Load the database from a directory holding the four data files.

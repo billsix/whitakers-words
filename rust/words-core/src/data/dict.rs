@@ -149,6 +149,15 @@ fn parse_part(pos: PartOfSpeech, c: &mut Cursor) -> Result<PartEntry, DataError>
 /// assert_eq!(e.mean, "man; husband; hero;");
 /// ```
 pub fn parse_line(line: &str, line_no: usize) -> Result<Option<DictionaryEntry>, DataError> {
+    Ok(parse_line_with_offset(line, line_no)?.map(|(entry, _)| entry))
+}
+
+/// Parse one line, also returning the byte offset in `line` of the character just
+/// after the Source flag token (the Ada `L` after the last flag `Get`).
+fn parse_line_with_offset(
+    line: &str,
+    line_no: usize,
+) -> Result<Option<(DictionaryEntry, usize)>, DataError> {
     if line.trim().is_empty() {
         return Ok(None);
     }
@@ -178,13 +187,17 @@ pub fn parse_line(line: &str, line_no: usize) -> Result<Option<DictionaryEntry>,
         source: c.next_enum::<Source>()?,
     };
     let mean: String = c.rest().to_string();
+    let after_source: usize = POS_COL + c.pos;
 
-    Ok(Some(DictionaryEntry {
-        stems,
-        part,
-        tran,
-        mean,
-    }))
+    Ok(Some((
+        DictionaryEntry {
+            stems,
+            part,
+            tran,
+            mean,
+        },
+        after_source,
+    )))
 }
 
 /// Parse the whole `DICTLINE.GEN` contents into dictionary entries, preserving
@@ -197,6 +210,42 @@ pub fn parse(contents: &str) -> Result<Vec<DictionaryEntry>, DataError> {
         }
     }
     Ok(entries)
+}
+
+/// The width of the Ada `Meaning_Type` (`Max_Meaning_Size`).
+pub const MAX_MEANING_SIZE: usize = 80;
+
+/// Parse `DICTLINE.GEN` and also return, per entry, the meaning exactly as the
+/// Ada tools hold it in `De.Mean`: `Head (S (L + 2 .. Last), 80)` where `L` ends
+/// the Source flag and `Last` ends the line *including* its trailing CR (the file
+/// is CRLF and the Ada reads it with `Text_Translation=No`). Unlike
+/// [`DictionaryEntry::mean`] this keeps the CR and any extra leading spaces, is cut
+/// to 80 bytes, and is not padded. The English word extractor depends on those
+/// details, because it keys on the last character of the meaning.
+///
+/// ```
+/// use words_core::data::dict::parse_with_ada_meanings;
+/// let line = "multo                                                                       ADV    POS              X X X D X much, by much;\r\n";
+/// let (entries, means) = parse_with_ada_meanings(line).unwrap();
+/// assert_eq!(entries[0].mean, "much, by much;");
+/// assert_eq!(means[0], "much, by much;\r");
+/// ```
+pub fn parse_with_ada_meanings(
+    contents: &str,
+) -> Result<(Vec<DictionaryEntry>, Vec<String>), DataError> {
+    let mut entries: Vec<DictionaryEntry> = Vec::new();
+    let mut means: Vec<String> = Vec::new();
+    let raw_lines: Vec<&str> = contents.split_terminator('\n').collect();
+    for (idx, raw) in raw_lines.iter().enumerate() {
+        let line: &str = raw.strip_suffix('\r').unwrap_or(raw);
+        if let Some((entry, after_source)) = parse_line_with_offset(line, idx + 1)? {
+            let start: usize = (after_source + 1).min(raw.len());
+            let end: usize = (start + MAX_MEANING_SIZE).min(raw.len());
+            means.push(String::from_utf8_lossy(&raw.as_bytes()[start..end]).into_owned());
+            entries.push(entry);
+        }
+    }
+    Ok((entries, means))
 }
 
 #[cfg(test)]

@@ -5,13 +5,14 @@
 //! compare the way the fixture harness does — `diff -Z --strip-trailing-cr`,
 //! i.e. line by line with trailing whitespace (and any `\r`) removed.
 //!
-//! Only the fixtures the current engine covers are asserted here; the rest need
-//! features not yet ported (suffix application, English mode, tricks/syncope).
+//! The whole interactive transcript is produced ([`session::run`]) and trimmed
+//! as the harness trims the Ada's. Only the fixtures the current engine covers
+//! are asserted; `10_aeneid` needs tricks/syncope and prefixes.
 
 use std::path::PathBuf;
 
 use words_core::engine::Db;
-use words_core::format::format_word;
+use words_core::session;
 
 fn repo_root() -> PathBuf {
     // Resolve at runtime (walk up from the cwd for INFLECTS.LAT) so the tests work
@@ -33,24 +34,18 @@ fn repo_root() -> PathBuf {
     path
 }
 
-/// Strip surrounding non-alphabetic characters from a raw token (as the CLI does).
-fn clean(token: &str) -> &str {
-    token.trim_matches(|c: char| !c.is_ascii_alphabetic())
-}
-
-/// Produce the CLI output for a fixture input string.
+/// The program's transcript for a fixture input, trimmed the way
+/// `test/ignore-top-and-tail` trims the Ada's (`sed '1,18 d; $ d'`: the
+/// banner, the first prompt line and the last line go).
 fn run(db: &Db, input: &str) -> String {
-    let mut out: String = String::new();
-    for raw in input.split_whitespace() {
-        let word: &str = clean(raw);
-        if word.is_empty() {
-            continue;
-        }
-        out.push_str(&format_word(db, &db.analyze(word)));
-        out.push('\n');
-    }
-    out.push('\n');
-    out
+    let transcript: String = session::run(db, input);
+    let lines: Vec<&str> = transcript.lines().collect();
+    let kept: &[&str] = if lines.len() > 19 {
+        &lines[18..lines.len() - 1]
+    } else {
+        &[]
+    };
+    kept.iter().map(|l: &&str| format!("{l}\n")).collect()
 }
 
 /// Normalize like `diff -Z --strip-trailing-cr`: trailing whitespace off each
@@ -91,4 +86,10 @@ fn fixture_20_ius_is_byte_identical() {
 fn fixture_30_qualdupes_is_byte_identical() {
     let db: Db = Db::load_from_dir(&repo_root()).unwrap();
     assert_fixture(&db, "30_qualdupes");
+}
+
+#[test]
+fn fixture_40_english_is_byte_identical() {
+    let db: Db = Db::load_from_dir(&repo_root()).unwrap();
+    assert_fixture(&db, "40_english");
 }

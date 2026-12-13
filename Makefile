@@ -88,7 +88,7 @@ check: image ## Rust gate: fmt --check + clippy -D warnings + cargo test (all ta
 
 .PHONY: format
 format: image ## Format the Rust sources (rustfmt)
-	$(CONTAINER_CMD) run $(PODMAN_RUN_FLAGS) -it --rm $(SHELL_RUN_FLAGS) \
+	$(CONTAINER_CMD) run $(PODMAN_RUN_FLAGS) --rm $(SHELL_RUN_FLAGS) \
 		$(CONTAINER_NAME) /usr/local/bin/format.sh
 
 .PHONY: c-smoke
