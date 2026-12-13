@@ -9,7 +9,8 @@ against the maintainer's container-per-project template contract
 github.com/billsix/geometricalgebra and github.com/billsix/Programming3DComputerGraphics
 as the conformant examples). Eight differences were accidental and were fixed; six are
 deliberate and are recorded below. The two CI-facing targets the contract also names
-(`check-format`, `ci-local`) were done in `tasks/add-github-ci-checks.md`.
+(`check-format`, `ci-local`) were done in
+`tasks/archive/2026/12/13/add-github-ci-checks.md`.
 
 ## Fixed
 
