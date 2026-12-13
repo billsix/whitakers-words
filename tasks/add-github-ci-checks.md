@@ -1,52 +1,29 @@
 # Add GitHub Actions checks for the Rust port, as thin wrappers over the Makefile
 
-**Status:** proposed — after `tasks/conform-to-container-template-contract.md`
+**Status:** done, 2026-12-13 (William Emerison Six <billsix@gmail.com> asked for it and
+left the calls to discretion; every decision is logged below)
 
-**Priority:** 3
+`.github/workflows/checks.yml` was added, modelled on
+github.com/billsix/geometricalgebra and
+github.com/billsix/Programming3DComputerGraphics. Each job checks out the repository and
+runs `make` targets, which build the image (docker on the `ubuntu-latest` runner,
+through `CONTAINER_CMD`) and run the gate inside it. Until this, CI built only the Ada;
+the Rust port, its doctests and the C ABI were not checked on push.
 
-**Difficulty:** 3
+## What was done
 
-**Created:** 2026-12-13 (William Emerison Six <billsix@gmail.com>)
-
-**Depends on:** `tasks/conform-to-container-template-contract.md` (the Makefile it
-wraps)
-
-## BLUF
-
-Add a `checks.yml` workflow in the style of github.com/billsix/geometricalgebra and
-github.com/billsix/Programming3DComputerGraphics: each job checks out and runs one or
-two `make` targets, which build the image and run the gate inside it. Add the
-`check-format` and `ci-local` targets the contract pairs with CI. Done means the
-workflow covers format, the Rust gate, both test suites and the C smoke test, and
-`make ci-local` reports every job PASS.
-
-## Context (read first)
-
-- The models: geometricalgebra and Programming3DComputerGraphics
-  `.github/workflows/checks.yml`. The principle, from their header comment: "CI is a
-  THIN WRAPPER over the make/Dockerfile system. Each job is just `checkout` ->
-  `make <target>`; all logic lives in the Makefile, so the same command runs locally."
-  `CONTAINER_CMD` picks podman, else docker, so the same target runs on the
-  `ubuntu-latest` runner (Docker) and on the maintainer's host (podman).
-- The contract (github.com/billsix/dotfiles
-  `.ai-coding-conventions.personal.template.md`): `check-format: format` then
-  `git diff --exit-code`; `ci-local` runs the vendored `tools/ci_local.py`
-  (byte-identical to github.com/billsix/runClaudeInContainer
-  `tasks/reference/ci_local.py`), which reads the workflow files and runs every
-  all-`make` step with no layer cache.
-- The existing `.github/workflows/ci.yml` and `build-platforms.yml` are upstream's
-  (github.com/mk270/whitakers-words): they build and test the Ada natively on Linux,
-  macOS and Windows. They stay as they are.
-
-## Plan
-
-1. `Makefile`: `check-format` (`format`, then `git diff --exit-code`) and `ci-local`.
-2. Vendor `tools/ci_local.py`.
-3. `.github/workflows/checks.yml`: jobs `format` (`make check-format`), `rust`
-   (`make check`, `make c-smoke`), `test` (`make test`: the Ada fixtures, then
-   `cargo test`).
-4. Run `make ci-local`; record its summary here.
-5. `CLAUDE.md`: the CI paragraph.
+- **`checks.yml`**, on every push and pull request, three jobs:
+  - `format`: `make check-format` (rustfmt and mdformat, then `git diff --exit-code`);
+  - `rust`: `make check` (fmt `--check`, clippy `-D warnings` with the workspace lints,
+    `cargo test` with the 44 doctests), then `make c-smoke` (the C ABI linked from C);
+  - `test`: `make test` (the Ada build and its five fixtures, then the Rust tests).
+- **`Makefile`**: the contract's `check-format: format` + `git diff --exit-code`, and
+  `ci-local`, which runs the vendored `tools/ci_local.py` (`CACHED=1` keeps the layer
+  cache).
+- **`tools/ci_local.py`**, vendored byte-identical (mode 755) from
+  github.com/billsix/runClaudeInContainer `tasks/reference/ci_local.py`, which
+  Programming3DComputerGraphics's copy also matches.
+- **`CLAUDE.md`**: the CI paragraph now names the three workflows and `make ci-local`.
 
 ## Decisions
 
@@ -54,4 +31,29 @@ workflow covers format, the Rust gate, both test suites and the C smoke test, an
 
 - **Checks only, no release workflow.** The models' release jobs publish a book or a
   package; this project publishes neither.
-- **`checkout@v5`**, as the models pin it.
+- **`actions/checkout@v5`**, as the models pin it.
+- **Upstream's `ci.yml` and `build-platforms.yml` (github.com/mk270/whitakers-words) are
+  untouched.** They build the Ada natively on Linux, macOS and Windows, which
+  `checks.yml` does not replace.
+- **`ci-local` does not skip upstream's jobs.** `ci_local.py` runs their
+  `make -f ada.mk` steps on the host, and the sandbox has gnat and gprbuild, so they are
+  verified too. A host without gnat would see those two jobs fail; `CLAUDE.md` says so.
+- **`format` is its own job**, not a step of `rust`, so a formatting slip shows apart
+  from a test failure, as in the models.
+
+## Verification
+
+`make ci-local` on 2026-12-13, every image built without the layer cache:
+
+```
+PASS     build-platforms.yml:build-linux   (apt, checksum and package steps not make commands)
+NOT RUN  build-platforms.yml:build-windows (runs on windows-latest)
+PASS     checks.yml:format
+PASS     checks.yml:rust
+PASS     checks.yml:test
+PASS     ci.yml:build                      (apt steps not make commands)
+```
+
+Not verified here: upstream's macOS and Windows jobs, and the docker path on the GitHub
+runner (`ci-local` ran podman). The first push of this branch to github.com is that
+check.

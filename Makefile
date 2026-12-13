@@ -15,6 +15,8 @@
 #    make rust-test    cargo test the Rust workspace, in-container
 #    make check        fmt --check + clippy -D warnings + test (the gate)
 #    make format       rustfmt the port, mdformat the Markdown
+#    make check-format (CI) format, then fail if anything changed
+#    make ci-local     run every CI job's make commands locally, images fresh
 #    make c-smoke      build + run the C-ABI smoke test
 #    make test         ada-test then rust-test
 # ============================================================================
@@ -113,6 +115,16 @@ check: image ## Rust gate: fmt --check + clippy -D warnings + cargo test (all ta
 format: image ## Format the Rust sources (rustfmt) and the Markdown (mdformat)
 	$(CONTAINER_CMD) run $(PODMAN_RUN_FLAGS) --rm $(SHELL_RUN_FLAGS) \
 		$(CONTAINER_NAME) /usr/local/bin/format.sh
+
+.PHONY: check-format
+check-format: format ## (CI) run format, then fail if it changed any tracked file
+	git diff --exit-code
+
+# The upstream workflows (ci.yml, build-platforms.yml) build the Ada natively, so
+# their steps need gnat and gprbuild on the host running this.
+.PHONY: ci-local
+ci-local: ## (local only) Run every CI job's make commands, images built fresh (CACHED=1 reuses the cache)
+	python3 tools/ci_local.py $(if $(filter 1,$(CACHED)),--cached)
 
 .PHONY: c-smoke
 c-smoke: image ## Build + run the C-ABI smoke test against libwords_core.a

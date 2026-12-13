@@ -68,8 +68,12 @@ gnat/gprbuild); the Rust build is `cd rust && cargo test` (needs a Rust toolchai
 CLI finds the data via `WHITAKERS_WORDS_DATADIR` (set to the repo root in the image),
 else it searches upward for `INFLECTS.LAT`.
 
-**CI** (`.github/workflows/`) builds and tests the **Ada** natively via `make -f ada.mk`
-(no podman on the runners); it does not yet build the Rust port.
+**CI** (`.github/workflows/`): `checks.yml` is this fork's, a thin wrapper over the
+Makefile (jobs `format` → `make check-format`, `rust` → `make check` + `make c-smoke`,
+`test` → `make test`; the runner builds the image with docker). `ci.yml` and
+`build-platforms.yml` are upstream's native Ada builds and stay as upstream wrote them.
+`make ci-local` runs every CI `make` step locally, each image built without the layer
+cache (`CACHED=1` reuses it); the Ada steps need gnat/gprbuild on the host.
 
 ## Conventions
 
