@@ -42,5 +42,6 @@ Result: `10_aeneid` went from 5,436 to 3,194 differing lines (counted by
 Rust prints from 2,055 to 603. The four passing fixtures still pass. Of the `*` lines, 22 are still
 missing and 2 are extra. All 24 belong to words whose analyses differ for other reasons (tricks,
 `esse`). `tests/sweep.rs` checks five words against Ada captures (`rust/words-core/tests/sweep/`),
-written by `tasks/adhoc/port-latin-output-trimming/capture-sweep-cases.sh`. `make check` and
+written by a one-shot script (removed at archive; it ran `bin/words <word> | tr -d '\r'` for
+each word). `make check` and
 `make c-smoke` passed; the Ada was not changed.
