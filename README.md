@@ -42,7 +42,9 @@ Ada (needs `gnat` + `gprbuild`):
 Rust port (needs a Rust toolchain):
 
     [HOST] $ cd rust && cargo test                         # unit + doctests + fixture parity
-    [HOST] $ cargo run -p words <<< 'multa multusque'       # analyze words
+    [HOST] $ cargo run -p words -- multa multusque          # analyze words
+    [HOST] $ cargo run -p words                             # interactive, as the Ada words
+    [HOST] $ printf '~E\ngrain\n\n\n' | cargo run -p words  # English-to-Latin lookup
 
 The CLI finds the data files via `WHITAKERS_WORDS_DATADIR` (else it searches upward
 for `INFLECTS.LAT`). The C ABI header is `rust/words-core/include/words.h`.

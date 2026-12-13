@@ -45,7 +45,16 @@ char *words_analyze_json(const Db *db, const char *word);
  */
 char *words_render(const Db *db, const char *word);
 
-/* Free a string returned by words_analyze_json()/words_render(). NULL is ignored. */
+/*
+ * Look up an English word (English-to-Latin, the ~E mode), returning the text
+ * that mode prints. `query` is a word, optionally followed by a part of speech
+ * ("grain", "grain N"). Returns NULL on error. Free the result with
+ * words_string_free().
+ */
+char *words_search_english(const Db *db, const char *query);
+
+/* Free a string returned by words_analyze_json()/words_render()/
+ * words_search_english(). NULL is ignored. */
 void words_string_free(char *s);
 
 #ifdef __cplusplus

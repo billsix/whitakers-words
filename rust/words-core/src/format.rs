@@ -740,10 +740,10 @@ fn dict_form_adj(ox: &mut [String; 4], de: &DictionaryEntry, a: &crate::records:
     }
 }
 
+/// The verb branch of `Dictionary_Form`: fill the four principal-part slots.
+/// `DEP`, `PERFDEF` and `BLANK` are sentinels the assembly step omits.
 fn dict_form_verb(ox: &mut [String; 4], de: &DictionaryEntry, v: &crate::records::VerbEntry) {
     let st = |i: usize| de.stems[i].as_str();
-    // Only the common (non-DEP/PERFDEF/IMPERS) path is needed for the fixtures;
-    // the special kinds are handled faithfully where cheap.
     if v.kind == VerbKind::Dep {
         ox[2] = String::from("DEP");
         ox[3] = add(st(3), "us sum");
@@ -764,6 +764,7 @@ fn dict_form_verb(ox: &mut [String; 4], de: &DictionaryEntry, v: &crate::records
                     add(st(1), "i")
                 };
             }
+            // The Ada raises Not_Found here and prints no form.
             _ => {}
         }
         return;
@@ -774,10 +775,31 @@ fn dict_form_verb(ox: &mut [String; 4], de: &DictionaryEntry, v: &crate::records
         ox[2] = add(st(3), "us");
         return;
     }
+    if v.kind == VerbKind::Impers && st(0).starts_with("zzz") && st(1).starts_with("zzz") {
+        // A PERFDEF impersonal.
+        ox[0] = add(st(2), "it");
+        ox[1] = add(st(2), "isse");
+        ox[2] = add(st(3), "us est");
+        return;
+    }
 
     // OX 1
     if v.kind == VerbKind::Impers {
-        // Not needed by fixtures; leave ox[0] default to avoid misrendering.
+        match (v.con.which, v.con.var) {
+            (1, _) => ox[0] = add(st(0), "at"),
+            (2, _) => ox[0] = add(st(0), "et"),
+            (3, 2) => ox[0] = add(st(0), "t"),
+            (3, _) => {
+                ox[0] = if st(0).ends_with('i') {
+                    add(st(0), "t")
+                } else {
+                    add(st(0), "it")
+                };
+            }
+            (5, 1) => ox[0] = add(st(0), "est"),
+            (7, 1) | (7, 2) => ox[0] = add(st(0), "t"),
+            _ => {}
+        }
     } else if v.con.which == 2 {
         ox[0] = add(st(0), "eo");
     } else if v.con.which == 5 {
@@ -789,34 +811,56 @@ fn dict_form_verb(ox: &mut [String; 4], de: &DictionaryEntry, v: &crate::records
     }
 
     // OX 2
-    match v.con.which {
-        1 => ox[1] = add(st(1), "are"),
-        2 => ox[1] = add(st(1), "ere"),
-        3 => {
-            ox[1] = match v.con.var {
-                2 => add(st(1), "re"),
-                3 => {
-                    if st(1).trim() == "f" {
-                        add(st(1), "ieri")
-                    } else {
-                        add(st(1), "eri")
-                    }
-                }
-                4 => add(st(1), "ire"),
-                _ => add(st(1), "ere"),
-            };
+    match (v.con.which, v.con.var) {
+        (1, _) => ox[1] = add(st(1), "are"),
+        (2, _) => ox[1] = add(st(1), "ere"),
+        (3, 2) => ox[1] = add(st(1), "re"),
+        // fio, fieri follows the usual conjugation except in the infinitive.
+        (3, 3) if st(1).trim() == "f" => ox[1] = add(st(1), "ieri"),
+        (3, 3) => ox[1] = add(st(1), "eri"),
+        (3, 4) => ox[1] = add(st(1), "ire"),
+        (3, _) => ox[1] = add(st(1), "ere"),
+        (5, 1) => ox[1] = add(st(1), "esse"),
+        (5, 2) => ox[1] = add(st(0), "e"),
+        (6, 1) => ox[1] = add(st(1), "re"),
+        (6, 2) => ox[1] = add(st(1), "le"),
+        (7, 3) => ox[1] = add(st(1), "se"),
+        (8, 1) => ox[1] = add(st(1), "are"),
+        (8, 4) => ox[1] = add(st(1), "ire"),
+        (8, _) => ox[1] = add(st(1), "ere"),
+        (9, 8) => {
+            ox[0] = add(st(0), ".");
+            ox[1] = add("", "abb.");
         }
-        4 => ox[1] = add(st(1), "ire"),
-        _ => ox[1] = add(st(1), "ere"),
+        (9, 9) => {
+            ox[0] = add(st(0), "");
+            ox[1] = add("", "undeclined");
+        }
+        _ => {}
     }
 
     // OX 3 & 4
-    if v.con == Decn::new(5, 1) {
+    if v.kind == VerbKind::Impers {
+        ox[2] = add(st(2), "it");
+        ox[3] = add(st(3), "us est");
+    } else if v.kind == VerbKind::Semidep {
+        ox[3] = add(st(3), "us sum");
+    } else if v.con == Decn::new(5, 1) {
         ox[2] = add(st(2), "i");
         ox[3] = add(st(3), "urus");
+    } else if v.con.which == 8 {
+        ox[2] = add("", "additional");
+        ox[3] = add("", "forms");
+    } else if v.con.which == 9 {
+        ox[2] = String::from("BLANK");
+        ox[3] = String::from("BLANK");
     } else {
         ox[2] = add(st(2), "i");
         ox[3] = add(st(3), "us");
+    }
+
+    if v.con == Decn::new(6, 1) {
+        ox[2] = add(&ox[2], " (ii)");
     }
 }
 
