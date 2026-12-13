@@ -31,7 +31,8 @@ Db *words_db_open(const char *datadir);
 void words_db_close(Db *db);
 
 /*
- * Analyze one word, returning a heap-allocated JSON string:
+ * Analyze one word, returning a heap-allocated JSON string of the analyses
+ * the CLI prints (ordered and trimmed as the Ada does):
  *   {"word":"...","analyses":[
  *      {"stem","ending","pos","features","age","freq",
  *       "dict_kind","mnpc","dictionary_form","meaning"}, ... ]}

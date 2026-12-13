@@ -1,0 +1,8 @@
+manis                N      3 3 NOM S M                 
+manis                N      3 3 VOC S M                 
+man.is               N      3 3 GEN S M                 
+man.is               N      3 3 NOM P M                   Early     uncommon
+man.is               N      3 3 ACC P M                   Early   
+manis, manis  N (3rd) M   [XXXDX]    lesser
+shades/ghosts of dead (pl.); gods of Lower World; corpse/remains; underworld;
+

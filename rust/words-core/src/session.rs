@@ -15,6 +15,7 @@
 use crate::data::addons::AddonKind;
 use crate::engine::Db;
 use crate::format::format_word;
+use crate::sweep::{list_sweep, Swept};
 use crate::types::PartOfSpeech;
 
 /// Which way the program translates (Ada `Language_Type`).
@@ -106,13 +107,44 @@ pub fn input_word(word: &str) -> String {
     String::from_utf8_lossy(&bytes).into_owned()
 }
 
+/// One word's output as the Ada `List_Stems` prints it, less its final
+/// newline: the swept analyses (or the `UNKNOWN` line when none are left),
+/// then `*` when the sweep trimmed any.
+pub fn render_word(db: &Db, word: &str) -> String {
+    let swept: Swept = list_sweep(db, db.analyze(word));
+    let mut out: String = if swept.pa.is_empty() {
+        unknown_line(word)
+    } else {
+        format_word(db, &swept.pa)
+    };
+    if swept.trimmed {
+        out.push('*');
+    }
+    out
+}
+
+/// Ada `List_Unknowns` on the screen: the word, `Set_Col (30)`, the marker.
+/// `Set_Col` to a column already passed starts a new line first.
+fn unknown_line(word: &str) -> String {
+    let mut out: String = word.to_string();
+    let width: usize = word.chars().count();
+    if width > 29 {
+        out.push('\n');
+        out.push_str(&" ".repeat(29));
+    } else {
+        out.push_str(&" ".repeat(29 - width));
+    }
+    out.push_str("    ========   UNKNOWN    \n");
+    out
+}
+
 /// The analyses of every word of a Latin line, each followed by a blank line,
 /// as the Ada prints them for one line (also its whole output for words given
 /// on the command line).
 pub fn parse_latin_line(db: &Db, line: &str) -> String {
     let mut out: String = String::new();
     for word in make_words(line) {
-        out.push_str(&format_word(db, &db.analyze(&input_word(&word))));
+        out.push_str(&render_word(db, &input_word(&word)));
         out.push('\n');
     }
     out

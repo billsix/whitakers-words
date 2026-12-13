@@ -267,9 +267,13 @@ impl Db {
         let addons: Vec<AddonEntry> = addons::parse(addons_text)?;
         let uniques_count: usize = crate::data::uniques::parse(uniques_text)?.len();
 
+        // `makeinfl` builds each ending's list by prepending as it reads the
+        // file, so the Ada tries inflections of one ending in reverse file
+        // order. That order decides which of two equal qualities survives
+        // the dedup, so the indexes keep it.
         let mut ending_index: HashMap<String, Vec<usize>> = HashMap::new();
         let mut blank_inflections: Vec<usize> = Vec::new();
-        for (i, inf) in inflections.iter().enumerate() {
+        for (i, inf) in inflections.iter().enumerate().rev() {
             if inf.ending.is_empty() {
                 blank_inflections.push(i);
             } else {
@@ -752,6 +756,11 @@ fn qual_sort_key(q: &Quality) -> (u8, Vec<u8>) {
         _ => vec![],
     };
     (pos, sub)
+}
+
+/// Ada `Quality_Record "<"` (`Inflections_Package`).
+pub(crate) fn qual_less(left: &Quality, right: &Quality) -> bool {
+    qual_sort_key(left) < qual_sort_key(right)
 }
 
 /// Ada `Order_Stems`: sort by (MNPC, ending size, quality, dictionary kind),

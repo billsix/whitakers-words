@@ -874,17 +874,31 @@ struct Block {
     mnpc: usize,
 }
 
-/// Group the ordered parse array into blocks of consecutive records sharing the
-/// same dictionary entry (Ada `Cycle_Over_Pa`).
+/// Group the ordered parse array into blocks (Ada `Cycle_Over_Pa`). A block
+/// is a run of one part of speech: nouns, pronouns, adjectives, numerals and
+/// verb forms (V, VPAR, SUPINE) also share one dictionary entry; every other
+/// part of speech (adverbs, prepositions, addons, ...) is one parse per block.
 fn group(pa: &[ParseRecord]) -> Vec<Block> {
     let mut blocks: Vec<Block> = Vec::new();
     let mut i: usize = 0;
     while i < pa.len() {
         let is_addon: bool = pa[i].dict_kind == crate::types::DictionaryKind::Addons;
         let mnpc: usize = pa[i].mnpc;
-        let dk = pa[i].dict_kind;
-        let mut sra: Vec<(String, InflectionRecord)> = Vec::new();
-        while i < pa.len() && pa[i].dict_kind == dk && pa[i].mnpc == mnpc {
+        let pos: PartOfSpeech = pa[i].ir.qual.pos();
+        let multi: bool = matches!(
+            pos,
+            PartOfSpeech::N
+                | PartOfSpeech::Pron
+                | PartOfSpeech::Pack
+                | PartOfSpeech::Adj
+                | PartOfSpeech::Num
+                | PartOfSpeech::V
+                | PartOfSpeech::Vpar
+                | PartOfSpeech::Supine
+        );
+        let mut sra: Vec<(String, InflectionRecord)> = vec![(pa[i].stem.clone(), pa[i].ir.clone())];
+        i += 1;
+        while multi && i < pa.len() && pa[i].ir.qual.pos() == pos && pa[i].mnpc == mnpc {
             sra.push((pa[i].stem.clone(), pa[i].ir.clone()));
             i += 1;
         }

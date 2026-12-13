@@ -1,8 +1,9 @@
 # Port Whitaker's WORDS (Ada → Rust): a C-ABI core library + a text CLI driver
 
 **Status:** in progress. 4 of the 5 `test/` fixtures are byte-identical to the Ada `bin/words`
-(`05_multusque`, `20_ius`, `30_qualdupes`, `40_english`); `10_aeneid` is not (5,481 differing
-lines of 36,287 on 2026-12-13). Plan steps 1–7 and 9 are done; step 8 (input normalization) is not.
+(`05_multusque`, `20_ius`, `30_qualdupes`, `40_english`); `10_aeneid` is not (3,194 differing
+lines on 2026-12-13, measured as below). Plan steps 1–7 and 9 are done; step 8 (input
+normalization) is not.
 **Priority:** 3 **Difficulty:** 8 (a ~28k-line Latin morphology engine; full parity is multi-session)
 **Created:** 2026-10-27 (William Emerison Six <billsix@gmail.com>)
 **Follows:** `tasks/archive/2026/12/13/port-ada-to-rust-feasibility-and-reference-docs.md` (the study
@@ -38,6 +39,11 @@ normalization) is in.
 
   Compare the untrimmed transcript too (`bin/words < input`) when changing the session layout: the
   trimmed comparison ignores trailing blank lines.
+- **Progress metric:** `make shell-exec CMD="bash
+  tasks/adhoc/port-ada-to-rust-core-library-and-cli/measure-10-aeneid.sh"` prints `10_aeneid`'s
+  count of differing lines and PASS/FAIL for the other four fixtures. It leaves the diff in
+  `rust/target/oracle/diff10.txt`. To see what a change did to single words, run `bin/words <word>`
+  next to `rust/target/release/words <word>` in the container.
 - **Running things in the container:** `make shell-exec CMD=...` cannot take single quotes. Put
   multi-step commands in a script under the gitignored `rust/target/oracle/` and run
   `make shell-exec CMD="bash rust/target/oracle/<script>.sh"`. That directory also holds the Ada
@@ -147,6 +153,15 @@ done and archived on 2026-12-13
 - Archived the feasibility study, moving its findings to
   `tasks/reference/ada-architecture-and-port-rationale.md`.
 
+### 2026-12-13 — the Latin output sweep
+
+Ported `List_Sweep` as `sweep.rs`; detail in
+`tasks/archive/2026/12/13/port-latin-output-trimming.md`. `10_aeneid` went from 5,436 to 3,194
+differing lines (the measurement script's count; the earlier 5,481 counted differently), and the
+lines only the Rust prints from 2,055 to 603. On the way it found that the Ada tries one ending's
+inflections in reverse file order, and that `Cycle_Over_Pa` starts a block at every change of part
+of speech. `words_analyze_json` now returns the swept analyses, the ones the CLI prints.
+
 ## Known differences from the Ada (outside the harness's view)
 
 - Meaning lines carry no trailing CR.
@@ -158,21 +173,27 @@ done and archived on 2026-12-13
 
 ## Next action: `10_aeneid`
 
-Measure with the differing-line count (5,481 on 2026-12-13: 796 inflection lines, 517
-dictionary-form lines, 497 missing `*` lines, 85 trick/addon notes such as `Syncope` and
-`Two words`, most of the rest meanings; the Rust also prints 2,055 lines the Ada does not). The
-known missing pieces, largest first:
+Measured on 2026-12-13 (3,194 differing lines: 2,638 only the Ada prints, 603 only the Rust),
+largest first:
 
-1. **Latin output trimming.** Not a formatter change: it is the `if Words_Mode (Trim_Output)` block
-   at the end of `Order_Parse_Array` in `src/words_engine/words_engine-list_sweep.adb`. It drops
-   parses that fail `Allowed_Stem` and, when the word has other readings, archaic, medieval and
-   uncommon ones (the `Omit_Archaic`/`Omit_Medieval`/`Omit_Uncommon` flags of `WORD.MDV`), plus a
-   capitalized-abbreviation case. `List_Stems` (`words_engine-list_package.adb`) then prints `*`
-   before the word's closing newline (in the Rust, the `\n` that `session::parse_latin_line` adds
-   after each word). `Handle_Adverb` runs first in `Analyse_Word`. Port these as one unit.
-2. **Prefix application** (`Apply_Prefix`: `Subtract_Prefix`, the prefix Root/Target).
-3. **`tricks.adb` and syncope** (~1,077 lines; the riskiest part for parity).
-4. **Compounds with `sum`** (`Compounds_With_Sum`, the `Used_Next_Word` path of `Analyse_Line`).
+1. **Pronoun dictionary forms**: 212 Rust lines such as `i  PRON` where the Ada prints
+   `is, ea, id  PRON` (`dictionary_form` for pronouns in `format.rs`; the Ada is
+   `Dictionary_Form` in `src/latin_utils/latin_utils-dictionary_package.adb`). Probably the
+   cheapest large win.
+2. **First-declension pronouns** (`qui`, `quae`, `quod`, `quis`): 289 missing `PRON 1 0` lines
+   plus their meanings. `reduce` skips entries of declension 1 (the Ada's Regular restriction);
+   the Ada reaches them on a separate pronoun/packon pass in `Word`
+   (`src/words_engine/words_engine-word_package.adb`). `sweep.rs` already orders them by
+   pronoun kind and relabels them `1 0`.
+3. **`sum`/`esse`** (39 missing lines, `s.um V 5 1`): the verb `esse` is not found.
+4. **Tricks and syncope** (`tricks.adb`, ~1,077 lines): 96 trick notes (`Syncope`, `Two words`,
+   `Slur`, ...) and most of the 166 words the Rust calls UNKNOWN that the Ada resolves. The
+   riskiest part for parity.
+5. **ADJ→ADV** (`Fix_Adverb`, called by `Handle_Adverb` before the sweep): 12 "Converting ADJ to
+   ADV" analyses; needs the PPP explanation output.
+6. **Prefixes** (`Apply_Prefix`), and the suffix blocks the Rust prints that the Ada does not
+   (`noris`: the Ada finds a syncope first).
+7. **Compounds with `sum`** (`Compounds_With_Sum`, the `Used_Next_Word` path of `Analyse_Line`).
 
 Then step 8, input normalization.
 

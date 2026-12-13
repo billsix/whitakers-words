@@ -1,0 +1,6 @@
+aequ.atis            V      1 1 PRES ACTIVE  IND 2 P    
+aequo, aequare, aequavi, aequatus  V (1st) TRANS   [XXXAO]  
+aequat.is            VPAR   1 1 DAT P X PERF PASSIVE PPL
+aequat.is            VPAR   1 1 ABL P X PERF PASSIVE PPL
+level, make even/straight; equal; compare; reach as high or deep as;
+

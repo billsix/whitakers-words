@@ -17,8 +17,8 @@ reference oracle for the port.
   identical output to the Ada `bin/words` on the `test/` fixtures** (`diff -Z
   --strip-trailing-cr`, the harness in `test/run-tests.sh`). Currently `05_multusque`,
   `20_ius`, `30_qualdupes` and `40_english` (English-to-Latin, `~E`) pass on the Rust
-  CLI; `10_aeneid` (needs tricks/syncope, prefixes, output trimming) does not yet. Full plan + state:
-  `tasks/port-ada-to-rust-core-library-and-cli.md`.
+  CLI; `10_aeneid` (needs pronouns, `esse`, tricks/syncope, prefixes) does not yet.
+  Full plan + state: `tasks/port-ada-to-rust-core-library-and-cli.md`.
 
 ## Layout
 
@@ -28,10 +28,11 @@ reference oracle for the port.
   The `*.GEN`/`*.SEC` binary files are a build cache the Ada `make*` tools regenerate;
   they are gitignored.
 - `rust/` — the Rust workspace: `words-core/` (lib: `types`/`records`/`data` parsers/
-  `engine`/`format`/`english` (the `~E` index and search)/`session` (the interactive
-  program: banner, prompts, `~E`/`~L`)/`cabi`; `tests/` incl. fixture parity and the
-  English index against the Ada `EWDSLIST.GEN`) and `words/` (CLI, a thin loop over `session`). The C
-  header is `rust/words-core/include/words.h`; a C smoke test is in
+  `engine`/`sweep` (the Ada `List_Sweep`: ordering, trimming, `*`)/`format`/`english`
+  (the `~E` index and search)/`session` (the interactive program: banner, prompts,
+  `~E`/`~L`)/`cabi`; `tests/` incl. fixture parity, single-word sweep cases and the
+  English index against the Ada `EWDSLIST.GEN`) and `words/` (CLI, a thin loop over
+  `session`). The C header is `rust/words-core/include/words.h`; a C smoke test is in
   `rust/words-core/examples/c_smoke/`.
 - `test/` — the fixtures (`NN_name/{input,expected}.txt`) + `run-tests.sh` +
   `ignore-top-and-tail`.
