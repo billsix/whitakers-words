@@ -17,7 +17,7 @@ use std::path::PathBuf;
 use std::ptr;
 
 use crate::engine::Db;
-use crate::format::{self, format_word};
+use crate::format;
 use crate::records::{ParseRecord, Quality};
 use crate::types::DictionaryKind;
 
@@ -74,7 +74,7 @@ pub unsafe extern "C" fn words_analyze_json(db: *const Db, word: *const c_char) 
 /// `db` must be a live handle; `word` a valid NUL-terminated C string.
 #[no_mangle]
 pub unsafe extern "C" fn words_render(db: *const Db, word: *const c_char) -> *mut c_char {
-    with_word(db, word, |db, w| format_word(db, &db.analyze(w)))
+    with_word(db, word, crate::session::render_word)
 }
 
 /// Look up an English word in the English-to-Latin index, returning the text
@@ -156,11 +156,11 @@ fn push_json_string(out: &mut String, s: &str) {
     out.push('"');
 }
 
-/// Serialize a word's analyses to JSON:
+/// Serialize a word's analyses, as the CLI prints them (after the sweep), to JSON:
 /// `{"word":"…","analyses":[{"stem","ending","pos","features","age","freq",
 /// "dict_kind","mnpc","dictionary_form","meaning"}, …]}`.
 fn analyses_to_json(db: &Db, word: &str) -> String {
-    let parses: Vec<ParseRecord> = db.analyze(word);
+    let parses: Vec<ParseRecord> = crate::sweep::list_sweep(db, db.analyze(word)).pa;
     let mut out: String = String::new();
     out.push_str("{\"word\":");
     push_json_string(&mut out, word);
