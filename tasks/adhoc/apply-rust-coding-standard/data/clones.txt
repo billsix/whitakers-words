@@ -1,0 +1,18 @@
+rust/words-core/src/sweep.rs:286:        let mut opr: ParseRecord = pa[0].clone();
+rust/words-core/src/sweep.rs:289:            let pr: ParseRecord = pa[j].clone();
+rust/words-core/src/english.rs:707:                            weed_all(&mut cs[range.clone()]);
+rust/words-core/src/engine.rs:198:        fix: addon.text.clone(),
+rust/words-core/src/engine.rs:425:                    stem: stem.clone(),
+rust/words-core/src/engine.rs:429:                        ending: inf.ending.clone(),
+rust/words-core/src/engine.rs:494:                        stem: stem.clone(),
+rust/words-core/src/engine.rs:498:                            ending: inf.ending.clone(),
+rust/words-core/src/engine.rs:511:                    stem: sfx.fix.clone(),
+rust/words-core/src/format.rs:232:    let mut line: String = pr.stem.clone();
+rust/words-core/src/format.rs:899:        let mut sra: Vec<(String, InflectionRecord)> = vec![(pa[i].stem.clone(), pa[i].ir.clone())];
+rust/words-core/src/format.rs:902:            sra.push((pa[i].stem.clone(), pa[i].ir.clone()));
+rust/words-core/src/format.rs:934:                    stem: stem.clone(),
+rust/words-core/src/format.rs:935:                    ir: ir.clone(),
+rust/words-core/src/format.rs:946:            osra = Some(block.sra.clone());
+rust/words-core/src/format.rs:967:                .map(|a| a.mean.clone())
+rust/words-core/src/format.rs:970:            entry.map(|e| e.mean.clone()).unwrap_or_default()
+rust/words-core/src/format.rs:976:                db.entries.get(nb.mnpc).map(|e| e.mean.clone())

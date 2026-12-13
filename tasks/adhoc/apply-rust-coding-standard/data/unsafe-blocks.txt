@@ -1,0 +1,11 @@
+rust/words-core/src/format.rs-218-    // Safe: ASCII string, blanks are spaces.
+rust/words-core/src/format.rs:219:    unsafe {
+--
+rust/words-core/src/cabi.rs-247-        let word = CString::new("multa").unwrap();
+rust/words-core/src/cabi.rs:248:        unsafe {
+--
+rust/words-core/src/cabi.rs-272-        let query = CString::new("grain N").unwrap();
+rust/words-core/src/cabi.rs:273:        unsafe {
+--
+rust/words-core/src/cabi.rs-293-    fn c_abi_is_null_tolerant() {
+rust/words-core/src/cabi.rs:294:        unsafe {
