@@ -132,24 +132,52 @@ fn parse_part(pos: PartOfSpeech, c: &mut Cursor<'_>) -> Result<PartEntry, DataEr
 ///
 /// ```
 /// use words_core::data::dict::parse_line;
-/// use words_core::records::PartEntry;
-/// use words_core::types::{Gender, NounKind, Decn};
+/// use words_core::records::{DictionaryEntry, NounEntry, PartEntry, VerbEntry};
+/// use words_core::types::{Area, Comparison, Decn, Frequency, Gender, NounKind, VerbKind};
 ///
-/// let line: &str = "vir                vir                                                      N      2 3 M P          X X X A X man; husband; hero;";
-/// let e: words_core::records::DictionaryEntry =
-///     parse_line(line, 1).expect("valid").expect("an entry");
-/// assert_eq!(e.stems[0], "vir");
-/// assert_eq!(e.stems[1], "vir");
-/// assert_eq!(e.stems[2], "");
-/// match e.part {
-///     PartEntry::Noun(n) => {
-///         assert_eq!(n.decl, Decn::new(2, 3));
-///         assert_eq!(n.gender, Gender::M);
-///         assert_eq!(n.kind, NounKind::P);
-///     }
-///     other => panic!("{other:?}"),
-/// }
-/// assert_eq!(e.mean, "man; husband; hero;");
+/// let noun: DictionaryEntry = parse_line(
+///     "vir                vir                                                      N      2 3 M P          X X X A X man; husband; hero;",
+///     1,
+/// )
+/// .expect("valid")
+/// .expect("an entry");
+/// assert_eq!(noun.stems, ["vir", "vir", "", ""]);
+/// assert_eq!(
+///     noun.part,
+///     PartEntry::Noun(NounEntry { decl: Decn::new(2, 3), gender: Gender::M, kind: NounKind::P })
+/// );
+/// assert_eq!(noun.mean, "man; husband; hero;");
+///
+/// let verb: DictionaryEntry = parse_line(
+///     "vir                vir                viru               zzz                V      2 1 X            X X X B X be green or verdant;",
+///     1,
+/// )
+/// .expect("valid")
+/// .expect("an entry");
+/// assert_eq!(verb.stems, ["vir", "vir", "viru", "zzz"]);
+/// assert_eq!(verb.part, PartEntry::Verb(VerbEntry { con: Decn::new(2, 1), kind: VerbKind::X }));
+/// assert_eq!(verb.tran.freq, Frequency::B);
+///
+/// let adv: DictionaryEntry = parse_line(
+///     "multo                                                                       ADV    POS              X X X D X much, by much;",
+///     1,
+/// )
+/// .expect("valid")
+/// .expect("an entry");
+/// assert_eq!(adv.part, PartEntry::Adv(Comparison::Pos));
+///
+/// // A leading `|` in the meaning is kept (the formatter strips it for display).
+/// let virtus: DictionaryEntry = parse_line(
+///     "virtus             virtut                                                   N      3 1 F T          E E X C R |army; host;",
+///     1,
+/// )
+/// .expect("valid")
+/// .expect("an entry");
+/// assert_eq!(virtus.mean, "|army; host;");
+/// assert_eq!(virtus.tran.area, Area::E);
+///
+/// assert!(parse_line("   ", 2).expect("valid").is_none());
+/// assert!(parse_line("vir", 3).is_err());
 /// ```
 pub fn parse_line(line: &str, line_no: usize) -> Result<Option<DictionaryEntry>, DataError> {
     Ok(parse_line_with_offset(line, line_no)?.map(|(entry, _)| entry))
@@ -202,6 +230,17 @@ fn parse_line_with_offset(
 ///
 /// # Errors
 /// The first line's [`DataError`], as [`parse_line`] reports it.
+///
+/// ```
+/// use words_core::data::dict::parse;
+/// use words_core::records::DictionaryEntry;
+/// let entries: Vec<DictionaryEntry> = parse(
+///     "multo                                                                       ADV    POS              X X X D X much, by much;\n\n",
+/// )
+/// .expect("valid");
+/// assert_eq!(entries.len(), 1);
+/// assert_eq!(entries[0].stems[0], "multo");
+/// ```
 pub fn parse(contents: &str) -> Result<Vec<DictionaryEntry>, DataError> {
     contents
         .lines()
@@ -248,44 +287,4 @@ pub fn parse_with_ada_meanings(
         }
     }
     Ok((entries, means))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::records::PartEntry;
-
-    #[test]
-    fn parses_verb_with_four_stems() {
-        let line: &str = "vir                vir                viru               zzz                V      2 1 X            X X X B X be green or verdant;";
-        let e: DictionaryEntry = parse_line(line, 1).expect("valid").expect("an entry");
-        assert_eq!(e.stems, ["vir", "vir", "viru", "zzz"]);
-        match e.part {
-            PartEntry::Verb(v) => {
-                assert_eq!(v.con, Decn::new(2, 1));
-                assert_eq!(v.kind, VerbKind::X);
-            }
-            other => panic!("{other:?}"),
-        }
-        assert_eq!(e.tran.freq, Frequency::B);
-        assert_eq!(e.mean, "be green or verdant;");
-    }
-
-    #[test]
-    fn parses_adv() {
-        let line: &str = "multo                                                                       ADV    POS              X X X D X much, by much;";
-        let e: DictionaryEntry = parse_line(line, 1).expect("valid").expect("an entry");
-        assert_eq!(e.stems[0], "multo");
-        assert_eq!(e.part, PartEntry::Adv(Comparison::Pos));
-        assert_eq!(e.tran.freq, Frequency::D);
-        assert_eq!(e.mean, "much, by much;");
-    }
-
-    #[test]
-    fn preserves_pipe_in_meaning() {
-        let line: &str = "virtus             virtut                                                   N      3 1 F T          E E X C R |army; host;";
-        let e: DictionaryEntry = parse_line(line, 1).expect("valid").expect("an entry");
-        assert_eq!(e.mean, "|army; host;");
-        assert_eq!(e.tran.area, Area::E);
-    }
 }

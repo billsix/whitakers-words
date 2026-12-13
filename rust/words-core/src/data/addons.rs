@@ -5,10 +5,9 @@
 //! connect character for suffixes), an entry-fields line, and the meaning.
 //!
 //! The entry-fields line (part-of-speech conversion for suffixes, the attached
-//! part for tackons) is kept verbatim in [`AddonEntry::entry_line`] for now;
-//! typed parsing of it, and the morphological *application* of prefixes/suffixes,
-//! belong to a later milestone. The text and meaning parsed here are enough to
-//! drive enclitic (`-que`/`-ne`/`-ve`) handling and tackon output.
+//! part for tackons) is kept verbatim in [`AddonEntry::entry_line`]. The engine
+//! parses a suffix's line when it builds its suffix table
+//! ([`crate::engine::Db::from_sources`]); prefixes are not yet applied.
 
 use std::str::FromStr;
 
@@ -16,7 +15,13 @@ use super::DataError;
 
 const FILE: &str = "ADDONS.LAT";
 
-/// Which kind of addon a record is.
+/// Which kind of addon a record is. It parses from the header's first token:
+///
+/// ```
+/// use words_core::data::addons::AddonKind;
+/// assert_eq!("SUFFIX".parse::<AddonKind>(), Ok(AddonKind::Suffix));
+/// assert_eq!("INFIX".parse::<AddonKind>(), Err("INFIX".to_string()));
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AddonKind {
     /// A prefix (added to the front of a stem).
@@ -61,6 +66,28 @@ pub struct AddonEntry {
 /// # Errors
 /// A [`DataError`] naming the line of a record whose header is not
 /// `PREFIX`/`SUFFIX`/`TACKON`, or that lacks one of its three lines.
+///
+/// ```
+/// use words_core::data::addons::{parse, AddonEntry, AddonKind};
+/// let text: &str = "\
+/// --  comment
+/// TACKON que
+/// X
+/// -que = and (enclitic, translated before attached word);
+/// SUFFIX ari i
+/// N 0 ADJ 1 1 POS 2
+/// -ary, connected with, pertaining to;
+/// ";
+/// let addons: Vec<AddonEntry> = parse(text).expect("valid");
+/// assert_eq!(addons.len(), 2);
+/// assert_eq!(addons[0].kind, AddonKind::Tackon);
+/// assert_eq!(addons[0].text, "que");
+/// assert_eq!(addons[0].mean, "-que = and (enclitic, translated before attached word);");
+/// assert_eq!((addons[1].text.as_str(), addons[1].connect.as_str()), ("ari", "i"));
+/// assert_eq!(addons[1].entry_line, "N 0 ADJ 1 1 POS 2");
+///
+/// assert!(parse("TACKON que\nX\n").is_err()); // a record without its meaning line
+/// ```
 pub fn parse(contents: &str) -> Result<Vec<AddonEntry>, DataError> {
     super::record_lines(contents)
         .chunks(3)
@@ -91,31 +118,4 @@ pub fn parse(contents: &str) -> Result<Vec<AddonEntry>, DataError> {
             })
         })
         .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parses_que_tackon() {
-        let text: &str = "\
---  comment
-TACKON que
-X
--que = and (enclitic, translated before attached word); completes plerus/uter;
-TACKON ne
-X
--ne = is it not that (enclitic); or ...(introduces a question or alternative);
-";
-        let addons: Vec<AddonEntry> = parse(text).expect("valid");
-        assert_eq!(addons.len(), 2);
-        assert_eq!(addons[0].kind, AddonKind::Tackon);
-        assert_eq!(addons[0].text, "que");
-        assert_eq!(
-            addons[0].mean,
-            "-que = and (enclitic, translated before attached word); completes plerus/uter;"
-        );
-        assert_eq!(addons[1].text, "ne");
-    }
 }

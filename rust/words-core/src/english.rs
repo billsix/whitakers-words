@@ -807,6 +807,28 @@ fn extract_words(s: &[u8], pofs: PartOfSpeech) -> (Slots, i64) {
 /// dictionary order. `means` are the Ada-view meanings
 /// ([`crate::data::dict::parse_with_ada_meanings`]), parallel to `entries`.
 ///
+/// ```
+/// use words_core::english::{extract_records, EwdsRecord};
+/// # use words_core::data::dict;
+/// # use words_core::records::DictionaryEntry;
+/// # let (entries, means): (Vec<DictionaryEntry>, Vec<String>) = dict::parse_with_ada_meanings(
+/// #     "puell              puell                                                    N      1 1 F P          X X X B O girl; maiden;\r\n\
+/// #      virgo              virgin                                                   N      3 1 F P          X X X A O maiden, young woman;\r\n",
+/// # )
+/// # .expect("valid");
+/// let records: Vec<EwdsRecord> = extract_records(&entries, &means);
+/// let words: Vec<(String, i64)> = records
+///     .iter()
+///     .map(|r: &EwdsRecord| (String::from_utf8_lossy(&r.word).trim_end().to_string(), r.n))
+///     .collect();
+/// // `Weed` drops `young`, one of the words the Ada never indexes.
+/// assert_eq!(
+///     words,
+///     [("girl", 1), ("maiden", 1), ("maiden", 2), ("woman", 2)]
+///         .map(|(word, n): (&str, i64)| (word.to_string(), n))
+/// );
+/// ```
+///
 /// # Panics
 /// If a meaning yields more than the 40 words the Ada `Ewa` array holds (the
 /// Ada `makeewds` stops there with `Constraint_Error`); no shipped meaning does.
@@ -875,6 +897,23 @@ impl EnglishIndex {
     /// per (word, entry) run (the larger `kind`, then the smaller `semi`), starts
     /// the file with the null record it begins with, and never writes the last
     /// run; all three are kept because the binary search sees them.
+    ///
+    /// ```
+    /// use words_core::english::{self, EnglishIndex};
+    /// # use words_core::data::dict;
+    /// # use words_core::records::DictionaryEntry;
+    /// # let (entries, means): (Vec<DictionaryEntry>, Vec<String>) = dict::parse_with_ada_meanings(
+    /// #     "puell              puell                                                    N      1 1 F P          X X X B O girl; maiden;\r\n\
+    /// #      virgo              virgin                                                   N      3 1 F P          X X X A O maiden, young woman;\r\n",
+    /// # )
+    /// # .expect("valid");
+    /// let index: EnglishIndex = EnglishIndex::from_records(english::extract_records(&entries, &means));
+    /// // The null record, then one record per (word, entry) run except the last
+    /// // (`woman` in entry 2).
+    /// assert_eq!(index.len(), 4);
+    /// let same: EnglishIndex = english::extract_records(&entries, &means).into();
+    /// assert_eq!(same.len(), index.len());
+    /// ```
     #[must_use]
     pub fn from_records(records: Vec<EwdsRecord>) -> Self {
         let mut keyed: Vec<(String, EwdsRecord)> = records
@@ -900,19 +939,39 @@ impl EnglishIndex {
         EnglishIndex { file }
     }
 
-    /// Build the index straight from the dictionary.
+    /// Build the index straight from the dictionary (the Ada `makeewds`, then
+    /// `makeefil`).
+    ///
+    /// ```
+    /// use words_core::english::EnglishIndex;
+    /// # use words_core::data::dict;
+    /// # use words_core::records::DictionaryEntry;
+    /// # let (entries, means): (Vec<DictionaryEntry>, Vec<String>) = dict::parse_with_ada_meanings(
+    /// #     "puell              puell                                                    N      1 1 F P          X X X B O girl; maiden;\r\n\
+    /// #      virgo              virgin                                                   N      3 1 F P          X X X A O maiden, young woman;\r\n",
+    /// # )
+    /// # .expect("valid");
+    /// assert_eq!(EnglishIndex::build(&entries, &means).len(), 4);
+    /// ```
     #[must_use]
     pub fn build(entries: &[DictionaryEntry], means: &[String]) -> Self {
         Self::from_records(extract_records(entries, means))
     }
 
-    /// The number of records, the Ada `Size (Ewds_File)`.
+    /// The number of records, the Ada `Size (Ewds_File)` (example on
+    /// [`EnglishIndex::from_records`]).
     #[must_use]
     pub fn len(&self) -> usize {
         self.file.len()
     }
 
-    /// Whether the index holds no records.
+    /// Whether the index holds no records, as one built from no records does
+    /// (otherwise it holds at least the null record):
+    ///
+    /// ```
+    /// use words_core::english::EnglishIndex;
+    /// assert!(EnglishIndex::from_records(Vec::new()).is_empty());
+    /// ```
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.file.is_empty()
@@ -930,6 +989,23 @@ impl EnglishIndex {
     /// # Errors
     /// `Err(500)` when the word has more hits than that buffer holds; the Ada
     /// prints its `NUMBER_OF_HITS` exception line instead of the hits.
+    ///
+    /// ```
+    /// use words_core::english::{EnglishIndex, EwdsRecord};
+    /// use words_core::types::PartOfSpeech;
+    /// # use words_core::data::dict;
+    /// # use words_core::records::DictionaryEntry;
+    /// # let (entries, means): (Vec<DictionaryEntry>, Vec<String>) = dict::parse_with_ada_meanings(
+    /// #     "puell              puell                                                    N      1 1 F P          X X X B O girl; maiden;\r\n\
+    /// #      virgo              virgin                                                   N      3 1 F P          X X X A O maiden, young woman;\r\n",
+    /// # )
+    /// # .expect("valid");
+    /// let index: EnglishIndex = EnglishIndex::build(&entries, &means);
+    /// let hits: Vec<&EwdsRecord> = index.hits("Maiden", PartOfSpeech::X).expect("few hits");
+    /// // Both entries; `maiden` is the first word of `virgo`'s meaning, so it ranks first.
+    /// assert_eq!(hits.iter().map(|r: &&EwdsRecord| r.n).collect::<Vec<i64>>(), [2, 1]);
+    /// assert!(index.hits("maiden", PartOfSpeech::V).expect("few hits").is_empty());
+    /// ```
     pub fn hits(&self, input_word: &str, pofs: PartOfSpeech) -> Result<Vec<&EwdsRecord>, usize> {
         let mut input: [u8; EWORD_SIZE] = [b' '; EWORD_SIZE];
         for (dst, src) in input.iter_mut().zip(input_word.bytes()) {
@@ -1004,6 +1080,25 @@ impl EnglishIndex {
 
     /// The text `Search_English` prints for a word (with output trimming on,
     /// as the shipped `WORD.MDV` sets it). Meaning lines carry no CR.
+    ///
+    /// ```
+    /// use words_core::english::EnglishIndex;
+    /// use words_core::types::PartOfSpeech;
+    /// # use words_core::data::dict;
+    /// # use words_core::records::DictionaryEntry;
+    /// # let (entries, means): (Vec<DictionaryEntry>, Vec<String>) = dict::parse_with_ada_meanings(
+    /// #     "puell              puell                                                    N      1 1 F P          X X X B O girl; maiden;\r\n\
+    /// #      virgo              virgin                                                   N      3 1 F P          X X X A O maiden, young woman;\r\n",
+    /// # )
+    /// # .expect("valid");
+    /// let index: EnglishIndex = EnglishIndex::build(&entries, &means);
+    /// let text: String = index.search(&entries, &means, "girl", PartOfSpeech::N);
+    /// assert_eq!(
+    ///     text.lines().map(str::trim_end).collect::<Vec<&str>>(),
+    ///     ["", "puella, puellae  N (1st) F     1 1  F   [XXXBO]", "girl; maiden;"]
+    /// );
+    /// assert_eq!(index.search(&entries, &means, "boy", PartOfSpeech::X), "No Match\n");
+    /// ```
     #[must_use]
     pub fn search(
         &self,

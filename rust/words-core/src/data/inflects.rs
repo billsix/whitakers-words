@@ -141,16 +141,53 @@ fn parse_quality(pos: PartOfSpeech, c: &mut Cursor<'_>) -> Result<Quality, DataE
 ///
 /// ```
 /// use words_core::data::inflects::parse_line;
-/// use words_core::types::PartOfSpeech;
+/// use words_core::records::{InflectionRecord, NounMorph, Quality, VerbMorph};
+/// use words_core::types::{
+///     Age, Case, Comparison, Decn, Frequency, Gender, Mood, Number, Tense, TenseVoiceMood, Voice,
+/// };
 ///
-/// let rec: words_core::records::InflectionRecord =
-///     parse_line("N     1 1 NOM S C  1 1 a         X A", 1).expect("valid").expect("a record");
-/// assert_eq!(rec.qual.pos(), PartOfSpeech::N);
-/// assert_eq!(rec.key, 1);
-/// assert_eq!(rec.ending, "a");
+/// let noun: InflectionRecord = parse_line("N     1 1 GEN S C  2 2 ae        X A", 1)
+///     .expect("valid")
+///     .expect("a record");
+/// assert_eq!(
+///     noun,
+///     InflectionRecord {
+///         qual: Quality::Noun(NounMorph {
+///             decl: Decn::new(1, 1),
+///             case: Case::Gen,
+///             number: Number::S,
+///             gender: Gender::C,
+///         }),
+///         key: 2,
+///         ending: "ae".to_string(),
+///         age: Age::X,
+///         freq: Frequency::A,
+///     }
+/// );
+///
+/// let verb: InflectionRecord =
+///     parse_line("V     1 1 PRES  ACTIVE  IND  3 P  1 3 ant           X A", 1)
+///         .expect("valid")
+///         .expect("a record");
+/// assert_eq!(
+///     verb.qual,
+///     Quality::Verb(VerbMorph {
+///         con: Decn::new(1, 1),
+///         tvm: TenseVoiceMood { tense: Tense::Pres, voice: Voice::Active, mood: Mood::Ind },
+///         person: 3,
+///         number: Number::P,
+///     })
+/// );
+/// assert_eq!(verb.ending, "ant");
+///
+/// // An ending of size 0 has no ending token.
+/// let adv: InflectionRecord =
+///     parse_line("ADV    POS 1 0       X A", 1).expect("valid").expect("a record");
+/// assert_eq!((adv.qual, adv.key, adv.ending.as_str()), (Quality::Adv(Comparison::Pos), 1, ""));
 ///
 /// assert!(parse_line("--  a comment", 2).expect("valid").is_none());
 /// assert!(parse_line("   ", 3).expect("valid").is_none());
+/// assert!(parse_line("N     1 1 GEN", 4).is_err());
 /// ```
 pub fn parse_line(line: &str, line_no: usize) -> Result<Option<InflectionRecord>, DataError> {
     // The tokens before any `--` comment.
@@ -183,77 +220,22 @@ pub fn parse_line(line: &str, line_no: usize) -> Result<Option<InflectionRecord>
 ///
 /// # Errors
 /// The first line's [`DataError`], as [`parse_line`] reports it.
+///
+/// ```
+/// use words_core::data::inflects::parse;
+/// use words_core::records::{InflectionRecord, Quality};
+/// use words_core::types::Comparison;
+/// let recs: Vec<InflectionRecord> =
+///     parse("--  header\n\nADV    POS 1 0       X A\nCONJ   1 0           X A\n")
+///         .expect("valid");
+/// assert_eq!(recs.len(), 2);
+/// assert_eq!(recs[0].qual, Quality::Adv(Comparison::Pos));
+/// assert_eq!(recs[1].qual, Quality::Conj);
+/// ```
 pub fn parse(contents: &str) -> Result<Vec<InflectionRecord>, DataError> {
     contents
         .lines()
         .enumerate()
         .filter_map(|(idx, line): (usize, &str)| parse_line(line, idx + 1).transpose())
         .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::records::Quality;
-    use crate::types::{Mood, Tense, Voice};
-
-    #[test]
-    fn parses_noun_row() {
-        let rec: InflectionRecord = parse_line("N     1 1 GEN S C  2 2 ae        X A", 1)
-            .expect("valid")
-            .expect("a record");
-        match rec.qual {
-            Quality::Noun(m) => {
-                assert_eq!(m.decl, Decn::new(1, 1));
-                assert_eq!(m.case, Case::Gen);
-                assert_eq!(m.number, Number::S);
-                assert_eq!(m.gender, Gender::C);
-            }
-            other => panic!("expected noun, got {other:?}"),
-        }
-        assert_eq!(rec.key, 2);
-        assert_eq!(rec.ending, "ae");
-        assert_eq!(rec.age, Age::X);
-        assert_eq!(rec.freq, Frequency::A);
-    }
-
-    #[test]
-    fn parses_verb_row() {
-        let rec: InflectionRecord =
-            parse_line("V     1 1 PRES  ACTIVE  IND  3 P  1 3 ant           X A", 1)
-                .expect("valid")
-                .expect("a record");
-        match rec.qual {
-            Quality::Verb(m) => {
-                assert_eq!(m.con, Decn::new(1, 1));
-                assert_eq!(m.tvm.tense, Tense::Pres);
-                assert_eq!(m.tvm.voice, Voice::Active);
-                assert_eq!(m.tvm.mood, Mood::Ind);
-                assert_eq!(m.person, 3);
-                assert_eq!(m.number, Number::P);
-            }
-            other => panic!("expected verb, got {other:?}"),
-        }
-        assert_eq!(rec.ending, "ant");
-    }
-
-    #[test]
-    fn parses_zero_ending_adv() {
-        let rec: InflectionRecord = parse_line("ADV    POS 1 0       X A", 1)
-            .expect("valid")
-            .expect("a record");
-        assert_eq!(rec.qual, Quality::Adv(Comparison::Pos));
-        assert_eq!(rec.key, 1);
-        assert_eq!(rec.ending, "");
-    }
-
-    #[test]
-    fn parses_whole_small_file() {
-        let recs: Vec<InflectionRecord> =
-            parse("--  header\n\nADV    POS 1 0       X A\nCONJ   1 0           X A\n")
-                .expect("valid");
-        assert_eq!(recs.len(), 2);
-        assert_eq!(recs[0].qual, Quality::Adv(Comparison::Pos));
-        assert_eq!(recs[1].qual, Quality::Conj);
-    }
 }

@@ -3,8 +3,8 @@
 //! meanings on) and `support_utils-dictionary_form.adb`.
 //!
 //! [`format_word`] turns a word's ordered analyses into the exact text the Ada
-//! `bin/words` prints (modulo trailing whitespace, which the fixture harness
-//! ignores with `diff -Z`). Each output line here is right-trimmed.
+//! `bin/words` prints, including the trailing padding the Ada writes after the
+//! fixed-width fields.
 
 use crate::data::addons::AddonEntry;
 use crate::engine::Db;
@@ -118,6 +118,21 @@ fn format_quality(q: &Quality) -> String {
 /// The morphology tokens for a quality (what follows the part of speech), with
 /// internal column spacing but no surrounding padding — e.g. `"1 1 NOM S F"`.
 /// Useful for a structured consumer (the C ABI serializes this).
+///
+/// ```
+/// use words_core::format::features;
+/// use words_core::records::{NounMorph, Quality};
+/// use words_core::types::{Case, Comparison, Decn, Gender, Number};
+/// let gen_s: Quality = Quality::Noun(NounMorph {
+///     decl: Decn::new(1, 1),
+///     case: Case::Gen,
+///     number: Number::S,
+///     gender: Gender::F,
+/// });
+/// assert_eq!(features(&gen_s), "1 1 GEN S F");
+/// assert_eq!(features(&Quality::Adv(Comparison::Pos)), "POS");
+/// assert_eq!(features(&Quality::Conj), "");
+/// ```
 #[must_use]
 pub fn features(q: &Quality) -> String {
     let mut s: String = String::new();
@@ -209,6 +224,10 @@ fn tvm_str(tense: Tense, voice: Voice, mood: Mood) -> String {
 /// A meaning cleaned of its `|` bars and surrounding whitespace (Ada
 /// `Trim_Bar`), but not truncated to the display width: for structured
 /// consumers (the C ABI).
+///
+/// ```
+/// assert_eq!(words_core::format::clean_meaning("|army; host;  "), "army; host;");
+/// ```
 #[must_use]
 pub fn clean_meaning(raw: &str) -> String {
     raw.trim_matches('|').trim().to_string()
@@ -225,7 +244,25 @@ fn add(stem: &str, infl: &str) -> String {
     s.chars().take(24).collect()
 }
 
-/// Port of `Support_Utils.Dictionary_Form`.
+/// Port of `Support_Utils.Dictionary_Form`: the entry's principal parts, part
+/// of speech, declension or conjugation, and gender or verb kind.
+///
+/// ```
+/// use words_core::data::dict::parse_line;
+/// use words_core::format::dictionary_form;
+/// use words_core::records::DictionaryEntry;
+/// let entry = |line: &str| -> DictionaryEntry {
+///     parse_line(line, 1).expect("valid").expect("an entry")
+/// };
+/// assert_eq!(
+///     dictionary_form(&entry("puell              puell                                                    N      1 1 F P          X X X B O girl;")),
+///     "puella, puellae  N (1st) F"
+/// );
+/// assert_eq!(
+///     dictionary_form(&entry("am                 am                 amav               amat               V      1 1 X            X X X A O love, like;")),
+///     "amo, amare, amavi, amatus  V (1st)"
+/// );
+/// ```
 #[must_use]
 pub fn dictionary_form(de: &DictionaryEntry) -> String {
     let st = |i: usize| de.stems[i].as_str();
@@ -790,8 +827,25 @@ fn group(pa: &[ParseRecord]) -> Vec<Block<'_>> {
     blocks
 }
 
-/// Render a word's ordered analyses to the text `bin/words` prints (lines
-/// right-trimmed; `diff -Z` makes that match the Ada output).
+/// Render a word's ordered (swept) analyses to the text `bin/words` prints: the
+/// inflection lines, the dictionary form and the meaning of each entry.
+///
+/// ```
+/// use words_core::format::format_word;
+/// use words_core::sweep;
+/// # use words_core::engine::{self, Db};
+/// # let db: Db = Db::load_from_dir(&engine::find_datadir()).expect("the data files");
+/// let text: String = format_word(&db, &sweep::list_sweep(&db, db.analyze("amat")).pa);
+/// // The Ada pads its fixed-width fields; compare without the trailing spaces.
+/// assert_eq!(
+///     text.lines().map(str::trim_end).collect::<Vec<&str>>(),
+///     [
+///         "am.at                V      1 1 PRES ACTIVE  IND 3 S",
+///         "amo, amare, amavi, amatus  V (1st)   [XXXAO]",
+///         "love, like; fall in love with; be fond of; have a tendency to;",
+///     ]
+/// );
+/// ```
 #[must_use]
 pub fn format_word(db: &Db, pa: &[ParseRecord]) -> String {
     /// Format one inflection line (Pearse codes off). Trailing padding is

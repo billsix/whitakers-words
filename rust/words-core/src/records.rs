@@ -250,6 +250,13 @@ pub enum PartEntry {
 
 impl PartEntry {
     /// The part of speech this entry belongs to.
+    ///
+    /// ```
+    /// use words_core::records::{PartEntry, VerbEntry};
+    /// use words_core::types::{Comparison, PartOfSpeech};
+    /// assert_eq!(PartEntry::Verb(VerbEntry::default()).pos(), PartOfSpeech::V);
+    /// assert_eq!(PartEntry::Adv(Comparison::Pos).pos(), PartOfSpeech::Adv);
+    /// ```
     #[must_use]
     pub fn pos(&self) -> PartOfSpeech {
         match self {

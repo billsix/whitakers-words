@@ -27,6 +27,19 @@ pub struct UniqueEntry {
 /// # Errors
 /// A [`DataError`] naming the line of a record that lacks one of its three
 /// lines.
+///
+/// ```
+/// use words_core::data::uniques::{parse, UniqueEntry};
+/// let text: &str = "\
+/// agantur
+/// V      3 1 PRES PASSIVE SUB 3 P  IMPERS             F  X  X  E  E
+/// let them be treated; let it be a matter or question of;
+/// ";
+/// let uniques: Vec<UniqueEntry> = parse(text).expect("valid");
+/// assert_eq!(uniques.len(), 1);
+/// assert_eq!(uniques[0].word, "agantur");
+/// assert_eq!(uniques[0].mean, "let them be treated; let it be a matter or question of;");
+/// ```
 pub fn parse(contents: &str) -> Result<Vec<UniqueEntry>, DataError> {
     super::record_lines(contents)
         .chunks(3)
@@ -45,25 +58,4 @@ pub fn parse(contents: &str) -> Result<Vec<UniqueEntry>, DataError> {
             })
         })
         .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parses_unique_record() {
-        let text: &str = "\
-agantur
-V      3 1 PRES PASSIVE SUB 3 P  IMPERS             F  X  X  E  E
-let them be treated; let it be a matter or question of;
-";
-        let uniques: Vec<UniqueEntry> = parse(text).expect("valid");
-        assert_eq!(uniques.len(), 1);
-        assert_eq!(uniques[0].word, "agantur");
-        assert_eq!(
-            uniques[0].mean,
-            "let them be treated; let it be a matter or question of;"
-        );
-    }
 }

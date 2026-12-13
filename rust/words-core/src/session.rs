@@ -106,6 +106,17 @@ pub fn input_word(word: &str) -> String {
 /// One word's output as the Ada `List_Stems` prints it, less its final
 /// newline: the swept analyses (or the `UNKNOWN` line when none are left),
 /// then `*` when the sweep trimmed any.
+///
+/// ```
+/// use words_core::session::render_word;
+/// # use words_core::engine::{self, Db};
+/// # let db: Db = Db::load_from_dir(&engine::find_datadir()).expect("the data files");
+/// assert_eq!(
+///     render_word(&db, "zzzq").trim_end(),
+///     "zzzq                             ========   UNKNOWN"
+/// );
+/// assert!(render_word(&db, "gentis").ends_with("\n*"));
+/// ```
 pub fn render_word(db: &Db, word: &str) -> String {
     let swept: Swept = sweep::list_sweep(db, db.analyze(word));
     let mut out: String = if swept.pa.is_empty() {
@@ -137,6 +148,16 @@ fn unknown_line(word: &str) -> String {
 /// The analyses of every word of a Latin line, each followed by a blank line,
 /// as the Ada prints them for one line (also its whole output for words given
 /// on the command line).
+///
+/// ```
+/// use words_core::session::{parse_latin_line, render_word};
+/// # use words_core::engine::{self, Db};
+/// # let db: Db = Db::load_from_dir(&engine::find_datadir()).expect("the data files");
+/// assert_eq!(
+///     parse_latin_line(&db, "amat, zzzq. -- a comment"),
+///     format!("{}\n{}\n", render_word(&db, "amat"), render_word(&db, "zzzq"))
+/// );
+/// ```
 pub fn parse_latin_line(db: &Db, line: &str) -> String {
     let mut out: String = String::new();
     for word in make_words(line) {
@@ -175,7 +196,30 @@ pub fn parse_english_line(db: &Db, line: &str) -> String {
 }
 
 impl<'a> Session<'a> {
-    /// A new session, translating Latin to English.
+    /// A new session, translating Latin to English. Feed it lines; two blank
+    /// lines in a row end it.
+    ///
+    /// ```
+    /// use words_core::session::{Language, Session};
+    /// # use words_core::engine::{self, Db};
+    /// # let db: Db = Db::load_from_dir(&engine::find_datadir()).expect("the data files");
+    /// let mut session: Session<'_> = Session::new(&db);
+    /// assert!(session.start().ends_with("\n=>"));
+    /// assert_eq!(session.language(), Language::LatinToEnglish);
+    ///
+    /// assert_eq!(
+    ///     session.feed_line("~E"),
+    ///     "Language changed to ENGLISH_TO_LATIN\n\
+    ///      Input a single English word (+ part of speech - N, ADJ, V, PREP, . .. )\n\n=>"
+    /// );
+    /// assert_eq!(session.language(), Language::EnglishToLatin);
+    ///
+    /// assert_eq!(session.feed_line(""), "Blank exits =>");
+    /// assert!(!session.is_finished());
+    /// assert_eq!(session.feed_line(""), "\n");
+    /// assert!(session.is_finished());
+    /// assert_eq!(session.feed_line("amat"), "");
+    /// ```
     pub fn new(db: &'a Db) -> Self {
         Session {
             db,
@@ -185,20 +229,21 @@ impl<'a> Session<'a> {
         }
     }
 
-    /// The current translation direction.
+    /// The current translation direction (example on [`Session::new`]).
     #[must_use]
     pub fn language(&self) -> Language {
         self.language
     }
 
-    /// Whether the session has ended (two blank lines in a row).
+    /// Whether the session has ended (two blank lines in a row; example on
+    /// [`Session::new`]).
     #[must_use]
     pub fn is_finished(&self) -> bool {
         self.finished
     }
 
     /// The text printed before the first line is read: the banner and the
-    /// first prompt.
+    /// first prompt (example on [`Session::new`]).
     #[must_use]
     pub fn start(&self) -> String {
         let db: &Db = self.db;
@@ -272,7 +317,8 @@ impl<'a> Session<'a> {
 
     /// Handle one input line (without its `\n`) and return what the program
     /// prints in response, up to and including the next prompt. After the
-    /// session has finished this returns an empty string.
+    /// session has finished this returns an empty string (example on
+    /// [`Session::new`]).
     pub fn feed_line(&mut self, line: &str) -> String {
         if self.finished {
             return String::new();
@@ -293,6 +339,15 @@ impl<'a> Session<'a> {
     }
 
     /// What the program prints when input ends before two blank lines.
+    ///
+    /// ```
+    /// use words_core::session::Session;
+    /// # use words_core::engine::{self, Db};
+    /// # let db: Db = Db::load_from_dir(&engine::find_datadir()).expect("the data files");
+    /// let mut session: Session<'_> = Session::new(&db);
+    /// assert!(session.finish().starts_with("Raised END_ERROR"));
+    /// assert_eq!(session.finish(), "");
+    /// ```
     pub fn finish(&mut self) -> String {
         if self.finished {
             return String::new();
@@ -347,6 +402,15 @@ impl<'a> Session<'a> {
 
 /// Run a whole session over `input` (lines separated by `\n`) and return the
 /// complete transcript, as `bin/words < input` prints it.
+///
+/// ```
+/// use words_core::session::{self, Session};
+/// # use words_core::engine::{self, Db};
+/// # let db: Db = Db::load_from_dir(&engine::find_datadir()).expect("the data files");
+/// let transcript: String = session::run(&db, "amat\n\n\n");
+/// assert!(transcript.starts_with(&Session::new(&db).start()));
+/// assert!(transcript.ends_with("=>Blank exits =>\n"));
+/// ```
 pub fn run(db: &Db, input: &str) -> String {
     let mut session: Session<'_> = Session::new(db);
     let mut out: String = session.start();

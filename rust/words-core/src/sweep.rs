@@ -201,7 +201,25 @@ fn order_parse_array(db: &Db, run: &[ParseRecord], trimmed: &mut bool) -> Vec<Pa
     kept
 }
 
-/// Ada `List_Sweep` over one word's parses.
+/// Ada `List_Sweep` over one word's parses: order each run of regular parses,
+/// drop the ones the Ada trims (archaic or uncommon beside a better reading,
+/// forms a verb does not have), then compress duplicates.
+///
+/// ```
+/// use words_core::records::ParseRecord;
+/// use words_core::sweep::{list_sweep, Swept};
+/// # use words_core::engine::{self, Db};
+/// # let db: Db = Db::load_from_dir(&engine::find_datadir()).expect("the data files");
+/// let parses: Vec<ParseRecord> = db.analyze("gentis");
+/// let found: usize = parses.len();
+/// let swept: Swept = list_sweep(&db, parses);
+/// // An archaic inflection is trimmed beside the classical ones.
+/// assert!(swept.trimmed);
+/// assert!(swept.pa.len() < found);
+///
+/// let none: Swept = list_sweep(&db, Vec::new());
+/// assert!(none.pa.is_empty() && !none.trimmed);
+/// ```
 #[must_use]
 pub fn list_sweep(db: &Db, mut pa: Vec<ParseRecord>) -> Swept {
     /// Ada `Pronoun_Kind_Type'Pos` of a first-declension general pronoun's

@@ -49,6 +49,12 @@ pub fn find_datadir() -> PathBuf {
 
 /// Fold a string to the canonical form used for matching: lower-case, with
 /// `v`→`u` and `j`→`i` (mirrors the Ada `Equ`/`First_Two` letter folding).
+///
+/// ```
+/// use words_core::engine::fold;
+/// assert_eq!(fold("VIR"), "uir");
+/// assert_eq!(fold("jam"), "iam");
+/// ```
 #[must_use]
 pub fn fold(s: &str) -> String {
     s.chars()
@@ -297,10 +303,26 @@ pub struct Db {
 }
 
 impl Db {
-    /// Build the database and indexes from the four data-file contents.
+    /// Build the database and indexes from the four data-file contents
+    /// (`INFLECTS.LAT`, `DICTLINE.GEN`, `ADDONS.LAT`, `UNIQUES.LAT`).
     ///
     /// # Errors
     /// The [`DataError`] of the first file that does not parse.
+    ///
+    /// ```
+    /// use words_core::engine::Db;
+    /// // Two first-declension endings, one noun, the `-que` enclitic, no uniques.
+    /// let db: Db = Db::from_sources(
+    ///     "N     1 1 NOM S C  1 1 a         X A\nN     1 1 GEN S C  2 2 ae        X A\n",
+    ///     "puell              puell                                                    N      1 1 F P          X X X B O girl; maiden;\n",
+    ///     "TACKON que\nX\n-que = and (enclitic, translated before attached word);\n",
+    ///     "",
+    /// )
+    /// .expect("valid data");
+    /// assert_eq!((db.inflections.len(), db.entries.len(), db.addons.len()), (2, 1, 1));
+    ///
+    /// assert!(Db::from_sources("N     1 1 NOM", "", "", "").is_err());
+    /// ```
     pub fn from_sources(
         inflects_text: &str,
         dictline_text: &str,
@@ -370,7 +392,21 @@ impl Db {
         })
     }
 
-    /// How many (stem, entry) pairs the stem index holds.
+    /// How many (stem, entry) pairs the stem index holds: one per non-empty
+    /// stem of each entry.
+    ///
+    /// ```
+    /// # use words_core::engine::Db;
+    /// # let db: Db = Db::from_sources(
+    /// #     "N     1 1 NOM S C  1 1 a         X A\nN     1 1 GEN S C  2 2 ae        X A\n",
+    /// #     "puell              puell                                                    N      1 1 F P          X X X B O girl; maiden;\n",
+    /// #     "TACKON que\nX\n-que = and (enclitic, translated before attached word);\n",
+    /// #     "",
+    /// # )
+    /// # .expect("valid data");
+    /// // `puell` is the entry's first and second stem.
+    /// assert_eq!(db.stem_count(), 2);
+    /// ```
     #[must_use]
     pub fn stem_count(&self) -> usize {
         self.stem_index.values().map(Vec::len).sum()
@@ -378,6 +414,20 @@ impl Db {
 
     /// The English-to-Latin index (Ada `EWDSFILE.GEN`), built from the
     /// dictionary the first time it is needed.
+    ///
+    /// ```
+    /// # use words_core::engine::Db;
+    /// # let db: Db = Db::from_sources(
+    /// #     "N     1 1 NOM S C  1 1 a         X A\nN     1 1 GEN S C  2 2 ae        X A\n",
+    /// #     "puell              puell                                                    N      1 1 F P          X X X B O girl; maiden;\n",
+    /// #     "TACKON que\nX\n-que = and (enclitic, translated before attached word);\n",
+    /// #     "",
+    /// # )
+    /// # .expect("valid data");
+    /// // The null record the Ada file starts with, then "girl". The Ada `makeefil`
+    /// // never writes its last run, so "maiden" is not in the index.
+    /// assert_eq!(db.english().len(), 2);
+    /// ```
     #[must_use]
     pub fn english(&self) -> &EnglishIndex {
         self.english
@@ -386,6 +436,21 @@ impl Db {
 
     /// The text the Ada `Search_English` prints for an English word, restricted
     /// to a part of speech (`PartOfSpeech::X` for any).
+    ///
+    /// ```
+    /// use words_core::types::PartOfSpeech;
+    /// # use words_core::engine::Db;
+    /// # let db: Db = Db::from_sources(
+    /// #     "N     1 1 NOM S C  1 1 a         X A\nN     1 1 GEN S C  2 2 ae        X A\n",
+    /// #     "puell              puell                                                    N      1 1 F P          X X X B O girl; maiden;\n",
+    /// #     "TACKON que\nX\n-que = and (enclitic, translated before attached word);\n",
+    /// #     "",
+    /// # )
+    /// # .expect("valid data");
+    /// assert!(db.search_english("girl", PartOfSpeech::X).contains("puella, puellae"));
+    /// assert_eq!(db.search_english("girl", PartOfSpeech::V), "No Match\n");
+    /// assert_eq!(db.search_english("maiden", PartOfSpeech::X), "No Match\n");
+    /// ```
     #[must_use]
     pub fn search_english(&self, word: &str, pofs: PartOfSpeech) -> String {
         self.english()
@@ -397,6 +462,13 @@ impl Db {
     /// # Errors
     /// The I/O error of a file that cannot be read, or an `InvalidData` error
     /// carrying the [`DataError`] of one that does not parse.
+    ///
+    /// ```
+    /// use words_core::engine::{self, Db};
+    /// let db: Db = Db::load_from_dir(&engine::find_datadir()).expect("the data files");
+    /// assert!(db.entries.len() > 39_000);
+    /// assert!(Db::load_from_dir(std::path::Path::new("/nonexistent")).is_err());
+    /// ```
     pub fn load_from_dir(dir: &Path) -> std::io::Result<Self> {
         let read =
             |name: &str| -> std::io::Result<String> { std::fs::read_to_string(dir.join(name)) };
@@ -469,6 +541,26 @@ impl Db {
     /// Analyze a single word (no enclitic handling), returning ordered, de-duped
     /// analyses — the Ada `Word`. If the direct dictionary search finds nothing,
     /// fall back to suffix application (the Ada "fixes" path).
+    ///
+    /// ```
+    /// use words_core::records::{ParseRecord, Quality};
+    /// use words_core::types::Case;
+    /// # use words_core::engine::Db;
+    /// # let db: Db = Db::from_sources(
+    /// #     "N     1 1 NOM S C  1 1 a         X A\nN     1 1 GEN S C  2 2 ae        X A\n",
+    /// #     "puell              puell                                                    N      1 1 F P          X X X B O girl; maiden;\n",
+    /// #     "TACKON que\nX\n-que = and (enclitic, translated before attached word);\n",
+    /// #     "",
+    /// # )
+    /// # .expect("valid data");
+    /// let parses: Vec<ParseRecord> = db.word("Puellae");
+    /// assert_eq!(parses.len(), 1);
+    /// assert_eq!((parses[0].stem.as_str(), parses[0].ir.ending.as_str()), ("puell", "ae"));
+    /// assert!(matches!(parses[0].ir.qual, Quality::Noun(m) if m.case == Case::Gen));
+    ///
+    /// // No enclitic handling here: that is `analyze`.
+    /// assert!(db.word("puellaque").is_empty());
+    /// ```
     #[must_use]
     pub fn word(&self, raw: &str) -> Vec<ParseRecord> {
         let sl: Vec<(String, &InflectionRecord)> = self.run_inflections(&raw.to_lowercase());
@@ -525,6 +617,26 @@ impl Db {
     /// Analyze a word including enclitic (`-que`/`-ne`/`-ve`/`-est`) handling —
     /// the Ada `Word` followed by `Enclitic`. On a hit the tackon analysis is
     /// prepended, then the base-word analyses follow.
+    ///
+    /// ```
+    /// use words_core::records::{ParseRecord, Quality};
+    /// # use words_core::engine::Db;
+    /// # let db: Db = Db::from_sources(
+    /// #     "N     1 1 NOM S C  1 1 a         X A\nN     1 1 GEN S C  2 2 ae        X A\n",
+    /// #     "puell              puell                                                    N      1 1 F P          X X X B O girl; maiden;\n",
+    /// #     "TACKON que\nX\n-que = and (enclitic, translated before attached word);\n",
+    /// #     "",
+    /// # )
+    /// # .expect("valid data");
+    /// let parses: Vec<ParseRecord> = db.analyze("puellaque");
+    /// assert_eq!((parses[0].ir.qual, parses[0].stem.as_str()), (Quality::Tackon, "que"));
+    /// assert_eq!(parses[1].ir.ending, "a");
+    ///
+    /// // A word that ends in an enclitic's letters but parses without it keeps
+    /// // its own analysis, and one that parses neither way has none.
+    /// assert_eq!(db.analyze("puella").len(), 1);
+    /// assert!(db.analyze("que").is_empty());
+    /// ```
     #[must_use]
     pub fn analyze(&self, raw: &str) -> Vec<ParseRecord> {
         let pa: Vec<ParseRecord> = self.word(raw);
@@ -778,24 +890,4 @@ fn dedup_stems(pa: &mut Vec<ParseRecord>) {
     pa.dedup_by(|a: &mut ParseRecord, b: &mut ParseRecord| {
         a.ir.qual == b.ir.qual && a.mnpc == b.mnpc
     });
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn fold_folds_u_v_and_i_j() {
-        assert_eq!(fold("VIR"), "uir");
-        assert_eq!(fold("jam"), "iam");
-    }
-
-    #[test]
-    fn subtract_tackon_strips_que() {
-        assert_eq!(
-            subtract_tackon("multusque", "que"),
-            Some("multus".to_string())
-        );
-        assert_eq!(subtract_tackon("multa", "que"), None);
-    }
 }
