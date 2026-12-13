@@ -7,7 +7,7 @@ step 8 (input-normalization polish) and the last two fixtures (`10_aeneid` needs
 fuller coverage; `40_english` needs English mode). **Step 9 (C ABI) is done** — see Progress.
 **Priority:** 3 **Difficulty:** 8 (a ~28k-line Latin morphology engine; full byte-parity is multi-session)
 **Created:** 2026-10-27 (William Emerison Six <billsix@gmail.com>)
-**Supersedes the study half of:** `tasks/port-ada-to-rust-feasibility-and-reference-docs.md` (that task's
+**Supersedes the study half of:** `tasks/archive/2026/12/13/port-ada-to-rust-feasibility-and-reference-docs.md` (that task's
 language/scope recommendation is now decided — see Decisions).
 
 ## BLUF

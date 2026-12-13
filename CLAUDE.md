@@ -84,4 +84,4 @@ else it searches upward for `INFLECTS.LAT`.
 
 Active work in `tasks/`; completed work moves to `tasks/archive/<YYYY>/<MM>/<DD>/`. The
 port is tracked in `tasks/port-ada-to-rust-core-library-and-cli.md` (and the superseded
-study `tasks/port-ada-to-rust-feasibility-and-reference-docs.md`).
+study, archived at `tasks/archive/2026/12/13/port-ada-to-rust-feasibility-and-reference-docs.md`; its findings are in `tasks/reference/ada-architecture-and-port-rationale.md`).
