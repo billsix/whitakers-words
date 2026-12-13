@@ -7,60 +7,58 @@
 //! (see `words_core::session`). Its transcript matches the Ada `bin/words`, so
 //! the `test/` fixture harness can compare the two.
 //!
-//! The data directory is taken from `WHITAKERS_WORDS_DATADIR`, else the current
-//! directory, else the first ancestor that contains `INFLECTS.LAT`.
+//! The data directory is `words_core::engine::find_datadir`: `WHITAKERS_WORDS_DATADIR`,
+//! else the current directory or its nearest ancestor holding `INFLECTS.LAT`.
 
 use std::io::{self, BufRead, Write};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+use std::process::ExitCode;
 
-use words_core::engine::Db;
-use words_core::session::{parse_latin_line, Session};
+use words_core::engine::{self, Db};
+use words_core::session::{self, Session};
 
-fn find_datadir() -> PathBuf {
-    if let Ok(dir) = std::env::var("WHITAKERS_WORDS_DATADIR") {
-        return PathBuf::from(dir);
-    }
-    let mut dir: PathBuf = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    loop {
-        if dir.join("INFLECTS.LAT").is_file() {
-            return dir;
+fn main() -> ExitCode {
+    /// Run the program on `out`: one line of analyses for `args` if there are any,
+    /// else the interactive session on stdin.
+    fn run(db: &Db, args: &[String], out: &mut impl Write) -> io::Result<()> {
+        if !args.is_empty() {
+            return out.write_all(session::parse_latin_line(db, &args.join(" ")).as_bytes());
         }
-        if !dir.pop() {
-            return PathBuf::from(".");
+        let mut session: Session<'_> = Session::new(db);
+        out.write_all(session.start().as_bytes())?;
+        out.flush()?;
+        for line in io::stdin().lock().lines() {
+            let Ok(line) = line else {
+                break;
+            };
+            out.write_all(session.feed_line(&line).as_bytes())?;
+            out.flush()?;
+            if session.is_finished() {
+                return Ok(());
+            }
         }
+        out.write_all(session.finish().as_bytes())
     }
-}
 
-fn main() {
-    let datadir: PathBuf = find_datadir();
-    let db: Db = match Db::load_from_dir(Path::new(&datadir)) {
+    let datadir: PathBuf = engine::find_datadir();
+    let db: Db = match Db::load_from_dir(&datadir) {
         Ok(db) => db,
         Err(e) => {
             eprintln!("words: cannot load data from {}: {e}", datadir.display());
-            std::process::exit(1);
+            return ExitCode::FAILURE;
         }
     };
-
-    let stdout: io::Stdout = io::stdout();
-    let mut out: io::StdoutLock = stdout.lock();
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    if !args.is_empty() {
-        let _ = out.write_all(parse_latin_line(&db, &args.join(" ")).as_bytes());
-        return;
-    }
-
-    let mut session: Session = Session::new(&db);
-    let _ = out.write_all(session.start().as_bytes());
-    let _ = out.flush();
-    for line in io::stdin().lock().lines() {
-        let Ok(line) = line else {
-            break;
-        };
-        let _ = out.write_all(session.feed_line(&line).as_bytes());
-        let _ = out.flush();
-        if session.is_finished() {
-            return;
+    match run(
+        &db,
+        &std::env::args().skip(1).collect::<Vec<String>>(),
+        &mut io::stdout().lock(),
+    ) {
+        Ok(()) => ExitCode::SUCCESS,
+        // The reader went away (`words ... | head`): stop quietly, as a filter does.
+        Err(e) if e.kind() == io::ErrorKind::BrokenPipe => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("words: cannot write output: {e}");
+            ExitCode::FAILURE
         }
     }
-    let _ = out.write_all(session.finish().as_bytes());
 }

@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
+rust-version.workspace = true
 description = "Text CLI driver for the Whitaker's WORDS Rust port"
 
 [[bin]]
@@ -12,3 +13,6 @@ path = "src/main.rs"
 
 [dependencies]
 words-core = { path = "../words-core" }
+
+[lints]
+workspace = true

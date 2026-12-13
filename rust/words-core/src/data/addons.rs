@@ -10,6 +10,8 @@
 //! belong to a later milestone. The text and meaning parsed here are enough to
 //! drive enclitic (`-que`/`-ne`/`-ve`) handling and tackon output.
 
+use std::str::FromStr;
+
 use super::DataError;
 
 const FILE: &str = "ADDONS.LAT";
@@ -25,13 +27,16 @@ pub enum AddonKind {
     Tackon,
 }
 
-impl AddonKind {
-    fn from_token(tok: &str) -> Option<Self> {
+impl FromStr for AddonKind {
+    /// The rejected token.
+    type Err = String;
+
+    fn from_str(tok: &str) -> Result<Self, Self::Err> {
         match tok {
-            "PREFIX" => Some(AddonKind::Prefix),
-            "SUFFIX" => Some(AddonKind::Suffix),
-            "TACKON" => Some(AddonKind::Tackon),
-            _ => None,
+            "PREFIX" => Ok(AddonKind::Prefix),
+            "SUFFIX" => Ok(AddonKind::Suffix),
+            "TACKON" => Ok(AddonKind::Tackon),
+            _ => Err(tok.to_string()),
         }
     }
 }
@@ -51,62 +56,41 @@ pub struct AddonEntry {
     pub mean: String,
 }
 
-/// Is this line a comment or blank (to be skipped)?
-fn is_skippable(line: &str) -> bool {
-    let trimmed: &str = line.trim_start();
-    trimmed.is_empty() || trimmed.starts_with("--")
-}
-
 /// Parse the whole `ADDONS.LAT` contents.
+///
+/// # Errors
+/// A [`DataError`] naming the line of a record whose header is not
+/// `PREFIX`/`SUFFIX`/`TACKON`, or that lacks one of its three lines.
 pub fn parse(contents: &str) -> Result<Vec<AddonEntry>, DataError> {
-    // Keep line numbers for diagnostics while dropping comments/blanks.
-    let meaningful: Vec<(usize, &str)> = contents
-        .lines()
-        .enumerate()
-        .map(|(idx, line)| (idx + 1, line))
-        .filter(|(_, line)| !is_skippable(line))
-        .collect();
-
-    let mut entries: Vec<AddonEntry> = Vec::new();
-    let mut i: usize = 0;
-    while i < meaningful.len() {
-        let (header_no, header) = meaningful[i];
-        let mut header_tokens = header.split_whitespace();
-        let kind_tok: &str = header_tokens.next().ok_or_else(|| DataError {
-            file: FILE,
-            line: header_no,
-            message: "empty header line".to_string(),
-        })?;
-        let kind: AddonKind = AddonKind::from_token(kind_tok).ok_or_else(|| DataError {
-            file: FILE,
-            line: header_no,
-            message: format!("expected PREFIX/SUFFIX/TACKON, got {kind_tok:?}"),
-        })?;
-        let text: String = header_tokens.next().unwrap_or("").to_string();
-        // A suffix header may carry a connect character as a further token.
-        let connect: String = header_tokens.next().unwrap_or("").to_string();
-
-        let (_, entry_line) = *meaningful.get(i + 1).ok_or_else(|| DataError {
-            file: FILE,
-            line: header_no,
-            message: "addon record missing entry-fields line".to_string(),
-        })?;
-        let (_, mean) = *meaningful.get(i + 2).ok_or_else(|| DataError {
-            file: FILE,
-            line: header_no,
-            message: "addon record missing meaning line".to_string(),
-        })?;
-
-        entries.push(AddonEntry {
-            kind,
-            text,
-            connect,
-            entry_line: entry_line.trim().to_string(),
-            mean: mean.trim().to_string(),
-        });
-        i += 3;
-    }
-    Ok(entries)
+    super::record_lines(contents)
+        .chunks(3)
+        .map(|record: &[(usize, &str)]| {
+            let [(header_no, header), (_, entry_line), (_, mean)] = *record else {
+                return Err(DataError {
+                    file: FILE,
+                    line: record[0].0,
+                    message: format!("addon record has {} of its 3 lines", record.len()),
+                });
+            };
+            let mut header_tokens: std::str::SplitWhitespace<'_> = header.split_whitespace();
+            Ok(AddonEntry {
+                kind: header_tokens
+                    .next()
+                    .unwrap_or("")
+                    .parse::<AddonKind>()
+                    .map_err(|tok: String| DataError {
+                        file: FILE,
+                        line: header_no,
+                        message: format!("expected PREFIX/SUFFIX/TACKON, got {tok:?}"),
+                    })?,
+                text: header_tokens.next().unwrap_or("").to_string(),
+                // A suffix header may carry a connect character as a further token.
+                connect: header_tokens.next().unwrap_or("").to_string(),
+                entry_line: entry_line.trim().to_string(),
+                mean: mean.trim().to_string(),
+            })
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -115,7 +99,7 @@ mod tests {
 
     #[test]
     fn parses_que_tackon() {
-        let text = "\
+        let text: &str = "\
 --  comment
 TACKON que
 X
@@ -124,7 +108,7 @@ TACKON ne
 X
 -ne = is it not that (enclitic); or ...(introduces a question or alternative);
 ";
-        let addons = parse(text).unwrap();
+        let addons: Vec<AddonEntry> = parse(text).expect("valid");
         assert_eq!(addons.len(), 2);
         assert_eq!(addons[0].kind, AddonKind::Tackon);
         assert_eq!(addons[0].text, "que");

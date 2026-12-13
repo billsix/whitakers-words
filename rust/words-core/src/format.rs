@@ -6,12 +6,16 @@
 //! `bin/words` prints (modulo trailing whitespace, which the fixture harness
 //! ignores with `diff -Z`). Each output line here is right-trimmed.
 
+use crate::data::addons::AddonEntry;
 use crate::engine::Db;
 use crate::records::{
-    AdjMorph, DictionaryEntry, InflectionRecord, NounMorph, NumMorph, ParseRecord, PartEntry,
-    Quality, VerbMorph, VparMorph,
+    AdjMorph, AdjectiveEntry, DictionaryEntry, NounEntry, NounMorph, NumMorph, ParseRecord,
+    PartEntry, Quality, TranslationRecord, VerbEntry, VerbMorph, VparMorph,
 };
-use crate::types::{Age, Comparison, Decn, Frequency, PartOfSpeech, VerbKind};
+use crate::types::{
+    Age, Comparison, Decn, DictionaryKind, Frequency, Gender, Mood, PartOfSpeech, Tense, VerbKind,
+    Voice,
+};
 
 // Field widths (= longest token of each enum / Ada `'Width`).
 const W_POS: usize = 6;
@@ -114,6 +118,7 @@ fn format_quality(q: &Quality) -> String {
 /// The morphology tokens for a quality (what follows the part of speech), with
 /// internal column spacing but no surrounding padding — e.g. `"1 1 NOM S F"`.
 /// Useful for a structured consumer (the C ABI serializes this).
+#[must_use]
 pub fn features(q: &Quality) -> String {
     let mut s: String = String::new();
     match q {
@@ -192,11 +197,7 @@ fn vpar_morph(s: &mut String, m: &VparMorph) {
     s.push_str(&tvm_str(m.tvm.tense, m.tvm.voice, m.tvm.mood));
 }
 
-fn tvm_str(
-    tense: crate::types::Tense,
-    voice: crate::types::Voice,
-    mood: crate::types::Mood,
-) -> String {
+fn tvm_str(tense: Tense, voice: Voice, mood: Mood) -> String {
     let mut s: String = pad(tense.token(), W_TENSE);
     s.push(' ');
     s.push_str(&pad(voice.token(), W_VOICE));
@@ -205,139 +206,12 @@ fn tvm_str(
     s
 }
 
-/// Byte offsets of the Voice field within the quality string, for the deponent
-/// passive-blanking (Ada `Print_Modified_Qual`).
-fn voice_blank(qual: &Quality, s: &mut str) {
-    // Verb: POS(6)+1 + Decn(3)+1 + Tense(4)+1 = 16 .. +Voice(7) = 23
-    // Vpar: ... + Case(3)+1 + Number(1)+1 + Gender(1)+1 = 24 .. 31
-    let (start, end): (usize, usize) = match qual {
-        Quality::Verb(_) => (16, 23),
-        Quality::Vpar(_) => (24, 31),
-        _ => return,
-    };
-    // Safe: ASCII string, blanks are spaces.
-    unsafe {
-        let bytes = s.as_bytes_mut();
-        let stop: usize = end.min(bytes.len());
-        if start < stop {
-            for b in &mut bytes[start..stop] {
-                *b = b' ';
-            }
-        }
-    }
-}
-
-/// Format one inflection line (Pearse codes off), right-trimmed.
-fn format_inflection(pr: &ParseRecord, entry: Option<&DictionaryEntry>) -> String {
-    let mut line: String = pr.stem.clone();
-    if !pr.ir.ending.is_empty() {
-        line.push('.');
-        line.push_str(&pr.ir.ending);
-    }
-    // Set_Col(22): the quality starts at column 22 (index 21).
-    line = pad(&line, 21);
-
-    let mut qual_str: String = format_quality(&pr.ir.qual);
-    // Deponent verbs blank the voice field in finite/participle forms.
-    if let Some(e) = entry {
-        if let PartEntry::Verb(v) = &e.part {
-            if v.kind == VerbKind::Dep {
-                let blank: bool = match &pr.ir.qual {
-                    Quality::Verb(m) => matches!(
-                        m.tvm.mood,
-                        crate::types::Mood::Ind
-                            | crate::types::Mood::Sub
-                            | crate::types::Mood::Imp
-                            | crate::types::Mood::Inf
-                    ),
-                    Quality::Vpar(m) => m.tvm.mood == crate::types::Mood::Ppl,
-                    _ => false,
-                };
-                if blank {
-                    voice_blank(&pr.ir.qual, &mut qual_str);
-                }
-            }
-        }
-    }
-    line.push_str(&qual_str);
-
-    // Inflection flags: age if /= X, frequency if >= C.
-    if pr.ir.age != Age::X && !inflection_age(pr.ir.age).trim().is_empty() {
-        line.push_str("  ");
-        line.push_str(inflection_age(pr.ir.age));
-    }
-    if freq_ge(pr.ir.freq, Frequency::C) && !inflection_frequency(pr.ir.freq).trim().is_empty() {
-        line.push_str("  ");
-        line.push_str(inflection_frequency(pr.ir.freq));
-    }
-    // Trailing padding is significant: the fixture compares with `diff -Z` on
-    // diffutils 3.12, which does NOT collapse "trailing spaces" vs "none".
-    line
-}
-
-/// Frequency ordinal comparison (`>=`).
-fn freq_ge(a: Frequency, b: Frequency) -> bool {
-    a.ord() >= b.ord()
-}
-
-/// Remove leading/trailing `|` bars and surrounding whitespace (Ada `Trim_Bar`).
-fn trim_bar(s: &str) -> String {
-    s.trim_matches('|').trim().to_string()
-}
-
-/// A meaning cleaned of its `|` bars and surrounding whitespace, but not
-/// truncated to the display width — for structured consumers (the C ABI).
+/// A meaning cleaned of its `|` bars and surrounding whitespace (Ada
+/// `Trim_Bar`), but not truncated to the display width: for structured
+/// consumers (the C ABI).
+#[must_use]
 pub fn clean_meaning(raw: &str) -> String {
-    trim_bar(raw)
-}
-
-/// Meaning line: `Trim(Head(Trim_Bar(raw), 79))` (stdout limit), right-trimmed.
-fn format_meaning(raw: &str) -> String {
-    let trimmed: String = trim_bar(raw);
-    trimmed
-        .chars()
-        .take(79)
-        .collect::<String>()
-        .trim()
-        .to_string()
-}
-
-/// The dictionary-form line (form + flags + age/frequency words), right-trimmed,
-/// or `None` if there is no form to show.
-fn format_form(entry: &DictionaryEntry) -> String {
-    let form: String = dictionary_form(entry);
-    let mut line: String = String::new();
-    if !form.is_empty() {
-        line.push_str(&form);
-        line.push_str("  ");
-    }
-    // Dictionary codes (flags) — on by default; skipped for affix parts of speech.
-    if !matches!(
-        entry.part.pos(),
-        PartOfSpeech::Tackon | PartOfSpeech::Prefix | PartOfSpeech::Suffix
-    ) {
-        let t = &entry.tran;
-        line.push_str(" [");
-        line.push_str(t.age.token());
-        line.push_str(t.area.token());
-        line.push_str(t.geo.token());
-        line.push_str(t.freq.token());
-        line.push_str(t.source.token());
-        line.push_str("]  ");
-    }
-    // Dictionary flags words: age if /= X, frequency if >= D.
-    if !dictionary_age(entry.tran.age).trim().is_empty() {
-        line.push_str("  ");
-        line.push_str(dictionary_age(entry.tran.age).trim());
-    }
-    if freq_ge(entry.tran.freq, Frequency::D)
-        && !dictionary_frequency(entry.tran.freq).trim().is_empty()
-    {
-        line.push_str("  ");
-        line.push_str(dictionary_frequency(entry.tran.freq).trim());
-    }
-    // Trailing "]  " padding is significant (see format_inflection).
-    line
+    raw.trim_matches('|').trim().to_string()
 }
 
 // ---- Dictionary_Form (lemma reconstruction) --------------------------------
@@ -352,6 +226,7 @@ fn add(stem: &str, infl: &str) -> String {
 }
 
 /// Port of `Support_Utils.Dictionary_Form`.
+#[must_use]
 pub fn dictionary_form(de: &DictionaryEntry) -> String {
     let st = |i: usize| de.stems[i].as_str();
 
@@ -396,18 +271,20 @@ pub fn dictionary_form(de: &DictionaryEntry) -> String {
         }
     }
 
-    // Assemble, honouring the zzz / DEP / PERFDEF / BLANK sentinels.
-    let mut form: String = String::new();
-    let add_up = |form: &mut String, factor: &str| {
-        let mut t: String = form.trim_end().to_string();
-        t.push_str(factor.trim());
-        *form = t.chars().take(100).collect();
-    };
-    let add_to = |form: &mut String, factor: &str| {
+    /// Ada `Add_Up`: append `factor`, trimmed, to the trimmed `form`.
+    fn add_up(form: &mut String, factor: &str) {
+        add_to(form, factor.trim());
+    }
+
+    /// Ada `Add_To`: append `factor` to the trimmed `form`.
+    fn add_to(form: &mut String, factor: &str) {
         let mut t: String = form.trim_end().to_string();
         t.push_str(factor);
         *form = t.chars().take(100).collect();
-    };
+    }
+
+    // Assemble, honouring the zzz / DEP / PERFDEF / BLANK sentinels.
+    let mut form: String = String::new();
 
     if ox[0].starts_with("zzz") {
         add_up(&mut form, " - ");
@@ -457,7 +334,18 @@ pub fn dictionary_form(de: &DictionaryEntry) -> String {
                 add_to(&mut form, &format!(" ({})", FST[3]));
             }
         }
-        if verb_kind_in_gen_perfdef(v.kind) {
+        if matches!(
+            v.kind,
+            VerbKind::Gen
+                | VerbKind::Dat
+                | VerbKind::Abl
+                | VerbKind::Trans
+                | VerbKind::Intrans
+                | VerbKind::Impers
+                | VerbKind::Dep
+                | VerbKind::Semidep
+                | VerbKind::Perfdef
+        ) {
             add_to(&mut form, &format!(" {}  ", v.kind.token()));
         }
     }
@@ -465,22 +353,8 @@ pub fn dictionary_form(de: &DictionaryEntry) -> String {
     form.trim().to_string()
 }
 
-fn verb_kind_in_gen_perfdef(k: VerbKind) -> bool {
-    matches!(
-        k,
-        VerbKind::Gen
-            | VerbKind::Dat
-            | VerbKind::Abl
-            | VerbKind::Trans
-            | VerbKind::Intrans
-            | VerbKind::Impers
-            | VerbKind::Dep
-            | VerbKind::Semidep
-            | VerbKind::Perfdef
-    )
-}
-
-fn dict_form_noun(ox: &mut [String; 4], de: &DictionaryEntry, n: &crate::records::NounEntry) {
+/// The noun branch of `Dictionary_Form`: fill the first two principal-part slots.
+fn dict_form_noun(ox: &mut [String; 4], de: &DictionaryEntry, n: &NounEntry) {
     let st = |i: usize| de.stems[i].as_str();
     match n.decl.which {
         1 => match n.decl.var {
@@ -516,7 +390,7 @@ fn dict_form_noun(ox: &mut [String; 4], de: &DictionaryEntry, n: &crate::records
                 ox[1] = add(st(1), "i");
             }
             4 => {
-                ox[0] = if n.gender == crate::types::Gender::N {
+                ox[0] = if n.gender == Gender::N {
                     add(st(0), "um")
                 } else {
                     add(st(0), "us")
@@ -591,7 +465,8 @@ fn dict_form_noun(ox: &mut [String; 4], de: &DictionaryEntry, n: &crate::records
     }
 }
 
-fn dict_form_adj(ox: &mut [String; 4], de: &DictionaryEntry, a: &crate::records::AdjectiveEntry) {
+/// The adjective branch of `Dictionary_Form`: fill the principal-part slots.
+fn dict_form_adj(ox: &mut [String; 4], de: &DictionaryEntry, a: &AdjectiveEntry) {
     let st = |i: usize| de.stems[i].as_str();
     match a.co {
         Comparison::Comp => {
@@ -742,7 +617,7 @@ fn dict_form_adj(ox: &mut [String; 4], de: &DictionaryEntry, a: &crate::records:
 
 /// The verb branch of `Dictionary_Form`: fill the four principal-part slots.
 /// `DEP`, `PERFDEF` and `BLANK` are sentinels the assembly step omits.
-fn dict_form_verb(ox: &mut [String; 4], de: &DictionaryEntry, v: &crate::records::VerbEntry) {
+fn dict_form_verb(ox: &mut [String; 4], de: &DictionaryEntry, v: &VerbEntry) {
     let st = |i: usize| de.stems[i].as_str();
     if v.kind == VerbKind::Dep {
         ox[2] = String::from("DEP");
@@ -866,11 +741,14 @@ fn dict_form_verb(ox: &mut [String; 4], de: &DictionaryEntry, v: &crate::records
 
 // ---- Grouping + the print loop ---------------------------------------------
 
-/// A display block: the stem/inflection pairs sharing a dictionary entry, plus
+/// A display block: a run of the parse array sharing a dictionary entry, plus
 /// that entry's dictionary kind and index.
-struct Block {
-    sra: Vec<(String, InflectionRecord)>,
+struct Block<'a> {
+    /// The parses of the run, in print order.
+    parses: &'a [ParseRecord],
+    /// Whether the run reads an addon (`ADDONS.LAT`) rather than the dictionary.
     is_addon: bool,
+    /// The index of the entry (in `Db::entries` or `Db::addons`).
     mnpc: usize,
 }
 
@@ -878,15 +756,13 @@ struct Block {
 /// is a run of one part of speech: nouns, pronouns, adjectives, numerals and
 /// verb forms (V, VPAR, SUPINE) also share one dictionary entry; every other
 /// part of speech (adverbs, prepositions, addons, ...) is one parse per block.
-fn group(pa: &[ParseRecord]) -> Vec<Block> {
-    let mut blocks: Vec<Block> = Vec::new();
-    let mut i: usize = 0;
-    while i < pa.len() {
-        let is_addon: bool = pa[i].dict_kind == crate::types::DictionaryKind::Addons;
-        let mnpc: usize = pa[i].mnpc;
-        let pos: PartOfSpeech = pa[i].ir.qual.pos();
+fn group(pa: &[ParseRecord]) -> Vec<Block<'_>> {
+    let mut blocks: Vec<Block<'_>> = Vec::new();
+    let mut start: usize = 0;
+    while start < pa.len() {
+        let head: &ParseRecord = &pa[start];
         let multi: bool = matches!(
-            pos,
+            head.ir.qual.pos(),
             PartOfSpeech::N
                 | PartOfSpeech::Pron
                 | PartOfSpeech::Pack
@@ -896,27 +772,130 @@ fn group(pa: &[ParseRecord]) -> Vec<Block> {
                 | PartOfSpeech::Vpar
                 | PartOfSpeech::Supine
         );
-        let mut sra: Vec<(String, InflectionRecord)> = vec![(pa[i].stem.clone(), pa[i].ir.clone())];
-        i += 1;
-        while multi && i < pa.len() && pa[i].ir.qual.pos() == pos && pa[i].mnpc == mnpc {
-            sra.push((pa[i].stem.clone(), pa[i].ir.clone()));
-            i += 1;
+        let mut end: usize = start + 1;
+        while multi
+            && end < pa.len()
+            && pa[end].ir.qual.pos() == head.ir.qual.pos()
+            && pa[end].mnpc == head.mnpc
+        {
+            end += 1;
         }
         blocks.push(Block {
-            sra,
-            is_addon,
-            mnpc,
+            parses: &pa[start..end],
+            is_addon: head.dict_kind == DictionaryKind::Addons,
+            mnpc: head.mnpc,
         });
+        start = end;
     }
     blocks
 }
 
 /// Render a word's ordered analyses to the text `bin/words` prints (lines
 /// right-trimmed; `diff -Z` makes that match the Ada output).
+#[must_use]
 pub fn format_word(db: &Db, pa: &[ParseRecord]) -> String {
-    let blocks: Vec<Block> = group(pa);
+    /// Format one inflection line (Pearse codes off). Trailing padding is
+    /// significant: the fixtures compare with `diff -Z` on diffutils 3.12,
+    /// which does NOT collapse "trailing spaces" vs "none".
+    fn format_inflection(pr: &ParseRecord, entry: Option<&DictionaryEntry>) -> String {
+        /// Blank the Voice field of a verb or participle quality string, for
+        /// a deponent (Ada `Print_Modified_Qual`).
+        fn voice_blank(qual: &Quality, s: &mut String) {
+            // Verb: POS(6)+1 + Decn(3)+1 + Tense(4)+1 = 16 .. +Voice(7) = 23
+            // Vpar: ... + Case(3)+1 + Number(1)+1 + Gender(1)+1 = 24 .. 31
+            let (start, end): (usize, usize) = match qual {
+                Quality::Verb(_) => (16, 23),
+                Quality::Vpar(_) => (24, 31),
+                _ => return,
+            };
+            let stop: usize = end.min(s.len());
+            if start < stop {
+                s.replace_range(start..stop, &" ".repeat(stop - start));
+            }
+        }
+
+        let mut line: String = pr.stem.clone();
+        if !pr.ir.ending.is_empty() {
+            line.push('.');
+            line.push_str(&pr.ir.ending);
+        }
+        // Set_Col(22): the quality starts at column 22 (index 21).
+        line = pad(&line, 21);
+
+        let mut qual_str: String = format_quality(&pr.ir.qual);
+        // Deponent verbs blank the voice field in finite/participle forms.
+        if let Some(e) = entry {
+            if let PartEntry::Verb(v) = &e.part {
+                if v.kind == VerbKind::Dep {
+                    let blank: bool = match &pr.ir.qual {
+                        Quality::Verb(m) => {
+                            matches!(m.tvm.mood, Mood::Ind | Mood::Sub | Mood::Imp | Mood::Inf)
+                        }
+                        Quality::Vpar(m) => m.tvm.mood == Mood::Ppl,
+                        _ => false,
+                    };
+                    if blank {
+                        voice_blank(&pr.ir.qual, &mut qual_str);
+                    }
+                }
+            }
+        }
+        line.push_str(&qual_str);
+
+        // Inflection flags: age if /= X, frequency if >= C.
+        if pr.ir.age != Age::X && !inflection_age(pr.ir.age).trim().is_empty() {
+            line.push_str("  ");
+            line.push_str(inflection_age(pr.ir.age));
+        }
+        if pr.ir.freq.ord() >= Frequency::C.ord()
+            && !inflection_frequency(pr.ir.freq).trim().is_empty()
+        {
+            line.push_str("  ");
+            line.push_str(inflection_frequency(pr.ir.freq));
+        }
+        line
+    }
+
+    /// The dictionary-form line (form + flags + age/frequency words). Its
+    /// trailing `]  ` padding is significant, as in `format_inflection`.
+    fn format_form(entry: &DictionaryEntry) -> String {
+        let form: String = dictionary_form(entry);
+        let mut line: String = String::new();
+        if !form.is_empty() {
+            line.push_str(&form);
+            line.push_str("  ");
+        }
+        // Dictionary codes (flags), on by default; skipped for affix parts of speech.
+        if !matches!(
+            entry.part.pos(),
+            PartOfSpeech::Tackon | PartOfSpeech::Prefix | PartOfSpeech::Suffix
+        ) {
+            let t: &TranslationRecord = &entry.tran;
+            line.push_str(" [");
+            line.push_str(t.age.token());
+            line.push_str(t.area.token());
+            line.push_str(t.geo.token());
+            line.push_str(t.freq.token());
+            line.push_str(t.source.token());
+            line.push_str("]  ");
+        }
+        // Dictionary flags words: age if /= X, frequency if >= D.
+        if !dictionary_age(entry.tran.age).trim().is_empty() {
+            line.push_str("  ");
+            line.push_str(dictionary_age(entry.tran.age).trim());
+        }
+        if entry.tran.freq.ord() >= Frequency::D.ord()
+            && !dictionary_frequency(entry.tran.freq).trim().is_empty()
+        {
+            line.push_str("  ");
+            line.push_str(dictionary_frequency(entry.tran.freq).trim());
+        }
+        line
+    }
+
+    let blocks: Vec<Block<'_>> = group(pa);
     let mut out: String = String::new();
-    let mut osra: Option<Vec<(String, InflectionRecord)>> = None;
+    let mut prev_parses: Option<&[ParseRecord]> = None;
     let mut prev_form: Option<String> = None;
 
     for (bi, block) in blocks.iter().enumerate() {
@@ -926,31 +905,27 @@ pub fn format_word(db: &Db, pa: &[ParseRecord]) -> String {
             db.entries.get(block.mnpc)
         };
 
-        // Inflection lines, unless identical to the previous block's.
-        let same_as_prev: bool = osra.as_ref() == Some(&block.sra);
+        // Inflection lines, unless the previous block printed the same
+        // stem/inflection pairs.
+        let same_as_prev: bool = prev_parses.is_some_and(|prev: &[ParseRecord]| {
+            prev.len() == block.parses.len()
+                && prev
+                    .iter()
+                    .zip(block.parses)
+                    .all(|(a, b): (&ParseRecord, &ParseRecord)| a.stem == b.stem && a.ir == b.ir)
+        });
         if !same_as_prev {
-            for (stem, ir) in &block.sra {
-                let pr = ParseRecord {
-                    stem: stem.clone(),
-                    ir: ir.clone(),
-                    dict_kind: if block.is_addon {
-                        crate::types::DictionaryKind::Addons
-                    } else {
-                        crate::types::DictionaryKind::General
-                    },
-                    mnpc: block.mnpc,
-                };
-                out.push_str(&format_inflection(&pr, entry));
+            for pr in block.parses {
+                out.push_str(&format_inflection(pr, entry));
                 out.push('\n');
             }
-            osra = Some(block.sra.clone());
+            prev_parses = Some(block.parses);
         }
 
         // Dictionary form, unless the same form was just printed.
         if let Some(e) = entry {
             let form: String = dictionary_form(e);
-            let show: bool = bi == 0 || prev_form.as_deref() != Some(form.as_str());
-            if show {
+            if bi == 0 || prev_form.as_deref() != Some(form.as_str()) {
                 let line: String = format_form(e);
                 if !line.is_empty() {
                     out.push_str(&line);
@@ -961,25 +936,31 @@ pub fn format_word(db: &Db, pa: &[ParseRecord]) -> String {
         }
 
         // Meaning, printing on the last block of a run of equal meanings.
-        let this_mean: String = if block.is_addon {
+        let this_mean: &str = if block.is_addon {
             db.addons
                 .get(block.mnpc)
-                .map(|a| a.mean.clone())
-                .unwrap_or_default()
+                .map_or("", |a: &AddonEntry| a.mean.as_str())
         } else {
-            entry.map(|e| e.mean.clone()).unwrap_or_default()
+            entry.map_or("", |e: &DictionaryEntry| e.mean.as_str())
         };
-        let next_mean: Option<String> = blocks.get(bi + 1).and_then(|nb| {
+        let next_mean: Option<&str> = blocks.get(bi + 1).and_then(|nb: &Block<'_>| {
             if nb.is_addon {
                 None
             } else {
-                db.entries.get(nb.mnpc).map(|e| e.mean.clone())
+                db.entries
+                    .get(nb.mnpc)
+                    .map(|e: &DictionaryEntry| e.mean.as_str())
             }
         });
-        let print_meaning: bool =
-            block.is_addon || next_mean.as_deref() != Some(this_mean.as_str());
-        if print_meaning {
-            out.push_str(&format_meaning(&this_mean));
+        if block.is_addon || next_mean != Some(this_mean) {
+            // Ada `Trim (Head (Trim_Bar (Meaning), 79))`: the stdout width.
+            out.push_str(
+                clean_meaning(this_mean)
+                    .chars()
+                    .take(79)
+                    .collect::<String>()
+                    .trim(),
+            );
             out.push('\n');
         }
     }

@@ -7,24 +7,14 @@
 
 use std::path::PathBuf;
 
-use words_core::data::dict::parse_with_ada_meanings;
-use words_core::english::{extract_records, EwdsRecord};
-
-fn repo_root() -> Option<PathBuf> {
-    let mut dir: PathBuf = std::env::current_dir().ok()?;
-    loop {
-        if dir.join("INFLECTS.LAT").is_file() {
-            return Some(dir);
-        }
-        if !dir.pop() {
-            return None;
-        }
-    }
-}
+use words_core::data::dict;
+use words_core::engine;
+use words_core::english::{self, EwdsRecord};
+use words_core::records::DictionaryEntry;
 
 #[test]
 fn english_word_list_matches_ada_ewdslist() {
-    let root: PathBuf = repo_root().expect("no INFLECTS.LAT above the cwd");
+    let root: PathBuf = engine::find_datadir();
     let oracle_path: PathBuf = root.join("EWDSLIST.GEN");
     let Ok(oracle) = std::fs::read_to_string(&oracle_path) else {
         eprintln!(
@@ -33,19 +23,21 @@ fn english_word_list_matches_ada_ewdslist() {
         );
         return;
     };
-    let dictline: String = std::fs::read_to_string(root.join("DICTLINE.GEN")).unwrap();
-    let (entries, means) = parse_with_ada_meanings(&dictline).unwrap();
-    let mut lines: Vec<String> = extract_records(&entries, &means)
+    let dictline: String =
+        std::fs::read_to_string(root.join("DICTLINE.GEN")).expect("read DICTLINE.GEN");
+    let (entries, means): (Vec<DictionaryEntry>, Vec<String>) =
+        dict::parse_with_ada_meanings(&dictline).expect("parse DICTLINE.GEN");
+    let mut lines: Vec<String> = english::extract_records(&entries, &means)
         .iter()
         .map(EwdsRecord::line)
         .collect();
     lines.sort_by(|a: &String, b: &String| a.as_bytes().cmp(b.as_bytes()));
     let expected: Vec<&str> = oracle.lines().collect();
-    let first_difference: Option<usize> = lines
+    if let Some(i) = lines
         .iter()
         .zip(&expected)
-        .position(|(got, want): (&String, &&str)| got != want);
-    if let Some(i) = first_difference {
+        .position(|(got, want): (&String, &&str)| got != want)
+    {
         panic!(
             "line {}: got\n{:?}\nwant\n{:?}",
             i + 1,

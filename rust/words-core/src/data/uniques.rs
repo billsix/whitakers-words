@@ -22,43 +22,29 @@ pub struct UniqueEntry {
     pub mean: String,
 }
 
-fn is_skippable(line: &str) -> bool {
-    let trimmed: &str = line.trim_start();
-    trimmed.is_empty() || trimmed.starts_with("--")
-}
-
 /// Parse the whole `UNIQUES.LAT` contents.
+///
+/// # Errors
+/// A [`DataError`] naming the line of a record that lacks one of its three
+/// lines.
 pub fn parse(contents: &str) -> Result<Vec<UniqueEntry>, DataError> {
-    let meaningful: Vec<(usize, &str)> = contents
-        .lines()
-        .enumerate()
-        .map(|(idx, line)| (idx + 1, line))
-        .filter(|(_, line)| !is_skippable(line))
-        .collect();
-
-    let mut entries: Vec<UniqueEntry> = Vec::new();
-    let mut i: usize = 0;
-    while i < meaningful.len() {
-        let (word_no, word) = meaningful[i];
-        let (_, entry_line) = *meaningful.get(i + 1).ok_or_else(|| DataError {
-            file: FILE,
-            line: word_no,
-            message: "unique record missing inflection line".to_string(),
-        })?;
-        let (_, mean) = *meaningful.get(i + 2).ok_or_else(|| DataError {
-            file: FILE,
-            line: word_no,
-            message: "unique record missing meaning line".to_string(),
-        })?;
-
-        entries.push(UniqueEntry {
-            word: word.trim().to_string(),
-            entry_line: entry_line.trim().to_string(),
-            mean: mean.trim().to_string(),
-        });
-        i += 3;
-    }
-    Ok(entries)
+    super::record_lines(contents)
+        .chunks(3)
+        .map(|record: &[(usize, &str)]| {
+            let [(_, word), (_, entry_line), (_, mean)] = *record else {
+                return Err(DataError {
+                    file: FILE,
+                    line: record[0].0,
+                    message: format!("unique record has {} of its 3 lines", record.len()),
+                });
+            };
+            Ok(UniqueEntry {
+                word: word.trim().to_string(),
+                entry_line: entry_line.trim().to_string(),
+                mean: mean.trim().to_string(),
+            })
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -67,12 +53,12 @@ mod tests {
 
     #[test]
     fn parses_unique_record() {
-        let text = "\
+        let text: &str = "\
 agantur
 V      3 1 PRES PASSIVE SUB 3 P  IMPERS             F  X  X  E  E
 let them be treated; let it be a matter or question of;
 ";
-        let uniques = parse(text).unwrap();
+        let uniques: Vec<UniqueEntry> = parse(text).expect("valid");
         assert_eq!(uniques.len(), 1);
         assert_eq!(uniques[0].word, "agantur");
         assert_eq!(

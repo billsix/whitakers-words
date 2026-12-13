@@ -11,35 +11,21 @@
 //! - `venis`: conjugation 3 4 shown as 4 1;
 //! - `lustrat`: an uncommon entry trimmed beside a common one.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-use words_core::engine::Db;
+use words_core::engine::{self, Db};
 use words_core::session;
-
-fn repo_root() -> PathBuf {
-    // Resolve at runtime, as tests/fixtures.rs does: the container mounts the
-    // repo at a different path than CARGO_MANIFEST_DIR was baked with.
-    let mut dir: PathBuf = std::env::current_dir().expect("a current directory");
-    loop {
-        if dir.join("INFLECTS.LAT").is_file() {
-            return dir;
-        }
-        assert!(
-            dir.pop(),
-            "INFLECTS.LAT not found above the current directory"
-        );
-    }
-}
 
 #[test]
 fn sweep_words_match_the_ada() {
-    let root: PathBuf = repo_root();
+    let root: PathBuf = engine::find_datadir();
     let db: Db = Db::load_from_dir(&root).expect("load the data");
-    let cases: &Path = &root.join("rust/words-core/tests/sweep");
     for word in ["gentis", "manis", "aequatis", "venis", "lustrat"] {
-        let expected: String =
-            std::fs::read_to_string(cases.join(format!("{word}.txt"))).expect("read a case");
-        let actual: String = session::parse_latin_line(&db, word);
-        assert_eq!(actual, expected, "output for {word}");
+        assert_eq!(
+            session::parse_latin_line(&db, word),
+            std::fs::read_to_string(root.join(format!("rust/words-core/tests/sweep/{word}.txt")))
+                .expect("read a case"),
+            "output for {word}"
+        );
     }
 }

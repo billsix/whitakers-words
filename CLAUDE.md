@@ -78,10 +78,26 @@ else it searches upward for `INFLECTS.LAT`.
   active work. `make format` only touches `rust/`.
 - Fixed-width output lines are emitted un-trimmed on purpose: the fixture harness's
   `diff -Z` (diffutils 3.12) does not collapse trailing-space differences.
-- **Tests locate the data at runtime** (walk up from the cwd for `INFLECTS.LAT`), not via
+- **Tests locate the data at runtime** with `words_core::engine::find_datadir`
+  (`WHITAKERS_WORDS_DATADIR`, else walk up from the cwd for `INFLECTS.LAT`), not via
   `env!("CARGO_MANIFEST_DIR")`. `make rust-test` reuses the host-built `rust/target/`
   (the repo is bind-mounted), so a baked compile-time absolute path points at the host
   path and fails in the container — resolve at runtime instead.
+- **Rust style** is the maintainer's Rust coding standard (github.com/billsix/runClaudeInContainer
+  `tasks/reference/rust-coding-standard.md`). `rust/rustfmt.toml` sets `max_width = 100`;
+  `rust/Cargo.toml` pins `rust-version` and holds the lint gates in `[workspace.lints]`
+  (`missing_docs`, `unsafe_op_in_unsafe_fn`, `rust_2018_idioms`, and clippy's
+  `undocumented_unsafe_blocks`, `missing_errors_doc`, `missing_panics_doc`,
+  `must_use_candidate`, `unwrap_used`), which `make check` turns into errors.
+- **Error strategy (Rust):** hand-written error types, no `thiserror`/`anyhow` (the
+  library has no dependencies). The data parsers return `DataError` (file, line,
+  message); `Db::load_from_dir` returns `io::Error`, wrapping a `DataError` as
+  `InvalidData`; the CLI prints the error and exits 1, and treats a closed stdout
+  (`BrokenPipe`) as success. The C ABI returns null on any error or caught panic.
+- **Helpers that port a named Ada subprogram keep the Ada's nesting** (`Weed`,
+  `Allowed_Stem` and the like stay at module level, like their Ada counterparts; Ada-local
+  ones such as `Order_Parse_Array`'s `Compare` are nested functions). Helpers with no Ada
+  counterpart are nested in their one caller unless they are dispatch arms.
 
 ## Tasks
 

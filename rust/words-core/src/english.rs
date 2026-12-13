@@ -23,9 +23,9 @@
 //! it line for line.
 
 use crate::data::dict::MAX_MEANING_SIZE;
-use crate::engine::pos_le;
-use crate::format::dictionary_form;
-use crate::records::{DictionaryEntry, PartEntry};
+use crate::engine;
+use crate::format;
+use crate::records::{DictionaryEntry, PartEntry, TranslationRecord};
 use crate::types::{Frequency, PartOfSpeech, VerbKind};
 
 /// Ada `Eword_Size`: the width of an English word in the index.
@@ -86,13 +86,14 @@ impl EwdsRecord {
     /// ```
     /// use words_core::english::EwdsRecord;
     /// use words_core::types::{Frequency, PartOfSpeech};
-    /// let mut word = [b' '; 24];
+    /// let mut word: [u8; 24] = [b' '; 24];
     /// word[..3].copy_from_slice(b"ABC");
-    /// let r = EwdsRecord { word, n: 60, pofs: PartOfSpeech::N, freq: Frequency::F,
+    /// let r: EwdsRecord = EwdsRecord { word, n: 60, pofs: PartOfSpeech::N, freq: Frequency::F,
     ///                      semi: 2, kind: 0, rank: 17 };
     /// assert_eq!(r.line(), format!("ABC{}{}60 N      F     2     0    17",
     ///                              " ".repeat(21 + 1 + 12 + 1), " ".repeat(9)));
     /// ```
+    #[must_use]
     pub fn line(&self) -> String {
         format!(
             "{} {} {:>11} {:<6} {} {:>5} {:>5} {:>5}",
@@ -547,6 +548,254 @@ impl Slots {
 /// far are kept with `N` as it stood, and the de-duplication and dangler
 /// clean-up at the end are skipped; this does the same.
 fn extract_words(s: &[u8], pofs: PartOfSpeech) -> (Slots, i64) {
+    /// The body, up to where the Ada would raise.
+    fn extract_words_body(s: &[u8], pofs: PartOfSpeech, ewa: &mut Slots, n: &mut i64) -> Ada<()> {
+        /// The word kind: a one-word sense ranks above a word in a phrase.
+        fn kind_of(pure: bool, k: i64) -> i64 {
+            match (pure, k) {
+                (true, 1) => 15,
+                (true, _) => 10,
+                (false, _) => 0,
+            }
+        }
+
+        let s_last: i64 = s.len() as i64;
+        let mut j: i64; // position in the word being built
+        let mut k: i64 = 0; // `;` divisions seen
+        let mut l: i64 = 1; // position in the meaning
+        let mut im: i64; // position in the current division
+        let mut ic: i64; // position in the current comma clause; shared below
+        *n = 1;
+        *ewa.get(*n)? = NULL_SLOT;
+
+        if at(s, 1)? == b'|' {
+            k = 3;
+        }
+
+        while l <= s_last {
+            if at(s, l)? == b' ' {
+                l += 1;
+            }
+            let mut semi: Vec<u8> = vec![b' '; X_MEANING_SIZE];
+            im = 1;
+
+            // Extract_Semi: copy one `;` division, dropping `|`, digits and `( .. )`.
+            loop {
+                let c: u8 = at(s, l)?;
+                if c == b'|' || c.is_ascii_digit() {
+                    // ignored
+                } else if c == b';' {
+                    k += 1;
+                    l += 1;
+                    break;
+                } else if c == b'(' {
+                    while at(s, l)? != b')' {
+                        if l == s_last {
+                            break;
+                        }
+                        l += 1;
+                    }
+                    if l > s_last {
+                        l = s_last;
+                    } else if at(s, l)? == b';' {
+                        break;
+                    }
+                    if l >= s_last {
+                        break;
+                    }
+                } else if l == s_last {
+                    l += 1;
+                    break;
+                } else {
+                    put(&mut semi, im, c)?;
+                    im += 1;
+                }
+                l += 1;
+            }
+
+            // Process_Semi: split the division into comma clauses.
+            let sm: Vec<u8> = ada_trim(&semi);
+            let sm_last: i64 = sm.len() as i64;
+            if sm_last > 0 {
+                im = 1;
+                ic = 1;
+                while im <= sm_last {
+                    let mut comma: Vec<u8> = vec![b' '; X_MEANING_SIZE];
+
+                    // Find_Comma
+                    loop {
+                        if at(&sm, im)? == b'(' {
+                            while at(&sm, im)? != b')' {
+                                im += 1;
+                            }
+                            im += 1;
+                            // The Ada then tests `Im >= End_Semi` with End_Semi = 1,
+                            // which always holds.
+                            break;
+                        }
+                        if at(&sm, im)? == b'[' {
+                            // Take the end of a `[ .. => .. ]` gloss.
+                            while at(&sm, im)? != b'>' {
+                                if at(&sm, im)? == b']' {
+                                    break;
+                                }
+                                im += 1;
+                            }
+                            im += 1;
+                            if at(&sm, im)? == b';' {
+                                ic = 1;
+                                im += 1;
+                                break;
+                            } else if at(&sm, im)? == b' ' {
+                                im += 1;
+                            }
+                        }
+                        if im > sm_last {
+                            break;
+                        }
+                        let c: u8 = at(&sm, im)?;
+                        if c == b',' {
+                            ic = 1;
+                            im += 1;
+                            break;
+                        } else if im >= sm_last || im == s_last {
+                            // (`S'Last` here is the whole meaning's, as in the Ada.)
+                            put(&mut comma, ic, c)?;
+                            ic = 1;
+                            break;
+                        } else {
+                            put(&mut comma, ic, c)?;
+                            im += 1;
+                            ic += 1;
+                        }
+                    }
+                    im += 1;
+
+                    // Process_Comma: weed the clause, then cut it into words.
+                    let mut cs: Vec<u8> = ada_trim(&comma);
+                    let cs_last: i64 = cs.len() as i64;
+                    if cs_last > 0 {
+                        let pure: bool = !cs.contains(&b' ');
+                        let mut w_start: i64 = 1;
+                        let mut w_end: i64 = cs_last;
+                        for iw in 1..=cs_last {
+                            let c: u8 = at(&cs, iw)?;
+                            if c == b'(' || c == b'[' {
+                                w_start = iw + 1;
+                            } else if matches!(
+                                c,
+                                b' ' | b'_'
+                                    | b'-'
+                                    | b'\''
+                                    | b'!'
+                                    | b'/'
+                                    | b':'
+                                    | b'.'
+                                    | b')'
+                                    | b']'
+                            ) || iw == cs_last
+                            {
+                                if iw == cs_last {
+                                    w_end = iw;
+                                } else if iw != 1 {
+                                    w_end = iw - 1;
+                                }
+                                if at(&cs, w_start)? == b'"' {
+                                    w_start += 1;
+                                } else if at(&cs, w_end)? == b'"' {
+                                    w_end -= 1;
+                                }
+                                let range: std::ops::Range<usize> =
+                                    slice_range(&cs, w_start, w_end)?;
+                                weed_all(&mut cs[range.clone()]);
+                                if !pure {
+                                    weed(&mut cs[range], pofs);
+                                }
+                                w_start = iw + 1;
+                            }
+                        }
+
+                        ic = 1;
+                        j = 1;
+                        while ic <= cs_last {
+                            let c: u8 = at(&cs, ic)?;
+                            if matches!(c, b'"' | b'(' | b'?' | b'~' | b'*' | b'%' | b'.' | b'\\')
+                                || c.is_ascii_digit()
+                            {
+                                ic += 1;
+                            } else if matches!(
+                                c,
+                                b'/' | b' '
+                                    | b'\''
+                                    | b'-'
+                                    | b'+'
+                                    | b'_'
+                                    | b'='
+                                    | b'>'
+                                    | b')'
+                                    | b']'
+                                    | b'!'
+                                    | b':'
+                            ) {
+                                let slot: &mut Slot = ewa.get(*n)?;
+                                slot.semi = k;
+                                slot.kind = kind_of(pure, k);
+                                *n += 1;
+                                ic += 1;
+                                j = 1;
+                                *ewa.get(*n)? = NULL_SLOT;
+                            } else if ic == cs_last {
+                                let slot: &mut Slot = ewa.get(*n)?;
+                                put(&mut slot.word, j, c)?;
+                                slot.semi = k;
+                                slot.kind = kind_of(pure, k);
+                                *n += 1;
+                                *ewa.get(*n)? = NULL_SLOT;
+                                break;
+                            } else {
+                                put(&mut ewa.get(*n)?.word, j, c)?;
+                                j += 1;
+                                ic += 1;
+                            }
+                        }
+                    }
+                }
+            }
+
+            if l < s_last && at(s, l)? == b';' {
+                l += 1;
+            }
+            // Skip blanks. The Ada `for J in L .. S'Last` fixes its range on entry,
+            // so `jj` steps independently of the `l` it advances.
+            let mut jj: i64 = l;
+            while jj < s_last && at(s, jj)? == b' ' {
+                l += 1;
+                jj += 1;
+            }
+            if l >= s_last {
+                break;
+            }
+        }
+
+        // Drop_Dupes: blank every later repeat of a word.
+        for z in 0..ewa.0.len() {
+            if ewa.0[z].word != NULL_SLOT.word {
+                for zz in z + 1..ewa.0.len() {
+                    if ewa.0[zz].word == ewa.0[z].word {
+                        ewa.0[zz].word = NULL_SLOT.word;
+                    }
+                }
+            }
+        }
+        // Clean up danglers (twice, as the Ada does).
+        for _ in 0..2 {
+            if *ewa.get(*n)? == NULL_SLOT {
+                *n -= 1;
+            }
+        }
+        Ok(())
+    }
+
     let mut ewa: Slots = Slots([NULL_SLOT; MAX_WORDS_PER_MEANING as usize]);
     let mut n: i64 = 1;
     // An error here was handled by the Ada handler; `n` and `ewa` are kept.
@@ -554,248 +803,14 @@ fn extract_words(s: &[u8], pofs: PartOfSpeech) -> (Slots, i64) {
     (ewa, n)
 }
 
-/// The body of [`extract_words`], up to where the Ada would raise.
-fn extract_words_body(s: &[u8], pofs: PartOfSpeech, ewa: &mut Slots, n: &mut i64) -> Ada<()> {
-    /// The word kind: a one-word sense ranks above a word in a phrase.
-    fn kind_of(pure: bool, k: i64) -> i64 {
-        match (pure, k) {
-            (true, 1) => 15,
-            (true, _) => 10,
-            (false, _) => 0,
-        }
-    }
-
-    let s_last: i64 = s.len() as i64;
-    let mut j: i64; // position in the word being built
-    let mut k: i64 = 0; // `;` divisions seen
-    let mut l: i64 = 1; // position in the meaning
-    let mut im: i64; // position in the current division
-    let mut ic: i64; // position in the current comma clause; shared below
-    *n = 1;
-    *ewa.get(*n)? = NULL_SLOT;
-
-    if at(s, 1)? == b'|' {
-        k = 3;
-    }
-
-    while l <= s_last {
-        if at(s, l)? == b' ' {
-            l += 1;
-        }
-        let mut semi: Vec<u8> = vec![b' '; X_MEANING_SIZE];
-        im = 1;
-
-        // Extract_Semi: copy one `;` division, dropping `|`, digits and `( .. )`.
-        loop {
-            let c: u8 = at(s, l)?;
-            if c == b'|' || c.is_ascii_digit() {
-                // ignored
-            } else if c == b';' {
-                k += 1;
-                l += 1;
-                break;
-            } else if c == b'(' {
-                while at(s, l)? != b')' {
-                    if l == s_last {
-                        break;
-                    }
-                    l += 1;
-                }
-                if l > s_last {
-                    l = s_last;
-                } else if at(s, l)? == b';' {
-                    break;
-                }
-                if l >= s_last {
-                    break;
-                }
-            } else if l == s_last {
-                l += 1;
-                break;
-            } else {
-                put(&mut semi, im, c)?;
-                im += 1;
-            }
-            l += 1;
-        }
-
-        // Process_Semi: split the division into comma clauses.
-        let sm: Vec<u8> = ada_trim(&semi);
-        let sm_last: i64 = sm.len() as i64;
-        if sm_last > 0 {
-            im = 1;
-            ic = 1;
-            while im <= sm_last {
-                let mut comma: Vec<u8> = vec![b' '; X_MEANING_SIZE];
-
-                // Find_Comma
-                loop {
-                    if at(&sm, im)? == b'(' {
-                        while at(&sm, im)? != b')' {
-                            im += 1;
-                        }
-                        im += 1;
-                        // The Ada then tests `Im >= End_Semi` with End_Semi = 1,
-                        // which always holds.
-                        break;
-                    }
-                    if at(&sm, im)? == b'[' {
-                        // Take the end of a `[ .. => .. ]` gloss.
-                        while at(&sm, im)? != b'>' {
-                            if at(&sm, im)? == b']' {
-                                break;
-                            }
-                            im += 1;
-                        }
-                        im += 1;
-                        if at(&sm, im)? == b';' {
-                            ic = 1;
-                            im += 1;
-                            break;
-                        } else if at(&sm, im)? == b' ' {
-                            im += 1;
-                        }
-                    }
-                    if im > sm_last {
-                        break;
-                    }
-                    let c: u8 = at(&sm, im)?;
-                    if c == b',' {
-                        ic = 1;
-                        im += 1;
-                        break;
-                    } else if im >= sm_last || im == s_last {
-                        // (`S'Last` here is the whole meaning's, as in the Ada.)
-                        put(&mut comma, ic, c)?;
-                        ic = 1;
-                        break;
-                    } else {
-                        put(&mut comma, ic, c)?;
-                        im += 1;
-                        ic += 1;
-                    }
-                }
-                im += 1;
-
-                // Process_Comma: weed the clause, then cut it into words.
-                let mut cs: Vec<u8> = ada_trim(&comma);
-                let cs_last: i64 = cs.len() as i64;
-                if cs_last > 0 {
-                    let pure: bool = !cs.contains(&b' ');
-                    let mut w_start: i64 = 1;
-                    let mut w_end: i64 = cs_last;
-                    for iw in 1..=cs_last {
-                        let c: u8 = at(&cs, iw)?;
-                        if c == b'(' || c == b'[' {
-                            w_start = iw + 1;
-                        } else if matches!(
-                            c,
-                            b' ' | b'_' | b'-' | b'\'' | b'!' | b'/' | b':' | b'.' | b')' | b']'
-                        ) || iw == cs_last
-                        {
-                            if iw == cs_last {
-                                w_end = iw;
-                            } else if iw != 1 {
-                                w_end = iw - 1;
-                            }
-                            if at(&cs, w_start)? == b'"' {
-                                w_start += 1;
-                            } else if at(&cs, w_end)? == b'"' {
-                                w_end -= 1;
-                            }
-                            let range: std::ops::Range<usize> = slice_range(&cs, w_start, w_end)?;
-                            weed_all(&mut cs[range.clone()]);
-                            if !pure {
-                                weed(&mut cs[range], pofs);
-                            }
-                            w_start = iw + 1;
-                        }
-                    }
-
-                    ic = 1;
-                    j = 1;
-                    while ic <= cs_last {
-                        let c: u8 = at(&cs, ic)?;
-                        if matches!(c, b'"' | b'(' | b'?' | b'~' | b'*' | b'%' | b'.' | b'\\')
-                            || c.is_ascii_digit()
-                        {
-                            ic += 1;
-                        } else if matches!(
-                            c,
-                            b'/' | b' '
-                                | b'\''
-                                | b'-'
-                                | b'+'
-                                | b'_'
-                                | b'='
-                                | b'>'
-                                | b')'
-                                | b']'
-                                | b'!'
-                                | b':'
-                        ) {
-                            let slot: &mut Slot = ewa.get(*n)?;
-                            slot.semi = k;
-                            slot.kind = kind_of(pure, k);
-                            *n += 1;
-                            ic += 1;
-                            j = 1;
-                            *ewa.get(*n)? = NULL_SLOT;
-                        } else if ic == cs_last {
-                            let slot: &mut Slot = ewa.get(*n)?;
-                            put(&mut slot.word, j, c)?;
-                            slot.semi = k;
-                            slot.kind = kind_of(pure, k);
-                            *n += 1;
-                            *ewa.get(*n)? = NULL_SLOT;
-                            break;
-                        } else {
-                            put(&mut ewa.get(*n)?.word, j, c)?;
-                            j += 1;
-                            ic += 1;
-                        }
-                    }
-                }
-            }
-        }
-
-        if l < s_last && at(s, l)? == b';' {
-            l += 1;
-        }
-        // Skip blanks. The Ada `for J in L .. S'Last` fixes its range on entry,
-        // so `jj` steps independently of the `l` it advances.
-        let mut jj: i64 = l;
-        while jj < s_last && at(s, jj)? == b' ' {
-            l += 1;
-            jj += 1;
-        }
-        if l >= s_last {
-            break;
-        }
-    }
-
-    // Drop_Dupes: blank every later repeat of a word.
-    for z in 0..ewa.0.len() {
-        if ewa.0[z].word != NULL_SLOT.word {
-            for zz in z + 1..ewa.0.len() {
-                if ewa.0[zz].word == ewa.0[z].word {
-                    ewa.0[zz].word = NULL_SLOT.word;
-                }
-            }
-        }
-    }
-    // Clean up danglers (twice, as the Ada does).
-    for _ in 0..2 {
-        if *ewa.get(*n)? == NULL_SLOT {
-            *n -= 1;
-        }
-    }
-    Ok(())
-}
-
 /// Ada `makeewds`: the English index records for the whole dictionary, in
 /// dictionary order. `means` are the Ada-view meanings
 /// ([`crate::data::dict::parse_with_ada_meanings`]), parallel to `entries`.
+///
+/// # Panics
+/// If a meaning yields more than the 40 words the Ada `Ewa` array holds (the
+/// Ada `makeewds` stops there with `Constraint_Error`); no shipped meaning does.
+#[must_use]
 pub fn extract_records(entries: &[DictionaryEntry], means: &[String]) -> Vec<EwdsRecord> {
     let mut out: Vec<EwdsRecord> = Vec::new();
     for (idx, (de, mean)) in entries.iter().zip(means).enumerate() {
@@ -847,12 +862,20 @@ pub struct EnglishIndex {
     file: Vec<EwdsRecord>,
 }
 
+impl From<Vec<EwdsRecord>> for EnglishIndex {
+    /// [`EnglishIndex::from_records`].
+    fn from(records: Vec<EwdsRecord>) -> Self {
+        EnglishIndex::from_records(records)
+    }
+}
+
 impl EnglishIndex {
     /// Build the index from `makeewds` records: sort their lines bytewise
     /// (`LC_COLLATE=C sort`), then apply `makeefil`. `makeefil` keeps one record
     /// per (word, entry) run (the larger `kind`, then the smaller `semi`), starts
     /// the file with the null record it begins with, and never writes the last
     /// run; all three are kept because the binary search sees them.
+    #[must_use]
     pub fn from_records(records: Vec<EwdsRecord>) -> Self {
         let mut keyed: Vec<(String, EwdsRecord)> = records
             .into_iter()
@@ -878,16 +901,19 @@ impl EnglishIndex {
     }
 
     /// Build the index straight from the dictionary.
+    #[must_use]
     pub fn build(entries: &[DictionaryEntry], means: &[String]) -> Self {
         Self::from_records(extract_records(entries, means))
     }
 
     /// The number of records, the Ada `Size (Ewds_File)`.
+    #[must_use]
     pub fn len(&self) -> usize {
         self.file.len()
     }
 
     /// Whether the index holds no records.
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.file.is_empty()
     }
@@ -900,6 +926,10 @@ impl EnglishIndex {
     /// The hits for an English word, in `Search_English` order: the binary
     /// search, the part-of-speech filter and the rank sort. `Err` holds the hit
     /// count when there are more than the Ada's 500-slot buffer holds.
+    ///
+    /// # Errors
+    /// `Err(500)` when the word has more hits than that buffer holds; the Ada
+    /// prints its `NUMBER_OF_HITS` exception line instead of the hits.
     pub fn hits(&self, input_word: &str, pofs: PartOfSpeech) -> Result<Vec<&EwdsRecord>, usize> {
         let mut input: [u8; EWORD_SIZE] = [b' '; EWORD_SIZE];
         for (dst, src) in input.iter_mut().zip(input_word.bytes()) {
@@ -927,8 +957,7 @@ impl EnglishIndex {
                     break 'search;
                 }
             }
-            let word: [u8; EWORD_SIZE] = self.rec(j).lower_word();
-            match word.cmp(&input) {
+            match self.rec(j).lower_word().cmp(&input) {
                 std::cmp::Ordering::Less => {
                     j1 = j;
                     j = (j1 + j2) / 2;
@@ -943,7 +972,7 @@ impl EnglishIndex {
                         if r.lower_word() != input {
                             break;
                         }
-                        if pos_le(r.pofs, pofs) {
+                        if engine::pos_le(r.pofs, pofs) {
                             hits.push(r);
                         }
                     }
@@ -952,7 +981,7 @@ impl EnglishIndex {
                         if r.lower_word() != input {
                             break 'search;
                         }
-                        if pos_le(r.pofs, pofs) {
+                        if engine::pos_le(r.pofs, pofs) {
                             hits.push(r);
                         }
                     }
@@ -975,6 +1004,7 @@ impl EnglishIndex {
 
     /// The text `Search_English` prints for a word (with output trimming on,
     /// as the shipped `WORD.MDV` sets it). Meaning lines carry no CR.
+    #[must_use]
     pub fn search(
         &self,
         entries: &[DictionaryEntry],
@@ -994,7 +1024,7 @@ impl EnglishIndex {
             let idx: usize = (hit.n - 1) as usize;
             let de: &DictionaryEntry = &entries[idx];
             out.push('\n');
-            out.push_str(&dictionary_form(de));
+            out.push_str(&format::dictionary_form(de));
             out.push_str("   ");
             match &de.part {
                 PartEntry::Noun(noun) => {
@@ -1013,7 +1043,7 @@ impl EnglishIndex {
                 }
                 _ => {}
             }
-            let t = &de.tran;
+            let t: &TranslationRecord = &de.tran;
             out.push_str(&format!(
                 " [{}{}{}{}{}]  \n",
                 t.age.token(),
@@ -1022,8 +1052,8 @@ impl EnglishIndex {
                 t.freq.token(),
                 t.source.token()
             ));
-            let mean: Vec<u8> = ada_trim(means[idx].as_bytes());
-            let mean_text: String = String::from_utf8_lossy(&mean).into_owned();
+            let mean_text: String =
+                String::from_utf8_lossy(&ada_trim(means[idx].as_bytes())).into_owned();
             out.push_str(mean_text.strip_suffix('\r').unwrap_or(&mean_text));
             out.push('\n');
         }

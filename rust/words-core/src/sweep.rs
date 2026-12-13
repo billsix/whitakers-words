@@ -10,9 +10,11 @@
 //! does not receive.
 
 use crate::engine::Db;
-use crate::records::{DictionaryEntry, ParseRecord, PartEntry};
-use crate::types::{Age, DictionaryKind, Frequency, Mood, PartOfSpeech, Tense, VerbKind, Voice};
-use crate::{records::Quality, types::Decn};
+use crate::records::{DictionaryEntry, ParseRecord, PartEntry, Quality};
+use crate::types::{
+    Age, Decn, DictionaryKind, Frequency, Mood, Number, PartOfSpeech, Tense, TenseVoiceMood,
+    VerbKind, Voice,
+};
 
 /// The result of a sweep: the parses to print, and whether any were trimmed
 /// (the Ada `Trimmed` flag, printed as `*` after the word's output).
@@ -37,15 +39,6 @@ fn entry<'a>(db: &'a Db, pr: &ParseRecord) -> Option<&'a DictionaryEntry> {
     }
 }
 
-/// Ada `Addons .. Yyy` or a tackon/prefix/suffix quality: a fix or trick line.
-fn is_fix(pr: &ParseRecord) -> bool {
-    is_addon_kind(pr.dict_kind)
-        || matches!(
-            pr.ir.qual.pos(),
-            PartOfSpeech::Tackon | PartOfSpeech::Prefix | PartOfSpeech::Suffix
-        )
-}
-
 /// Ada `D_K in Addons .. Yyy`.
 fn is_addon_kind(dk: DictionaryKind) -> bool {
     matches!(
@@ -66,7 +59,7 @@ fn allowed_stem(db: &Db, pr: &ParseRecord) -> bool {
         PartEntry::Verb(ve) => ve.kind,
         _ => VerbKind::X,
     };
-    let tvm = v.tvm;
+    let tvm: TenseVoiceMood = v.tvm;
     let mut allowed: bool = true;
 
     // A bare 3 1 present imperative 2 S is allowed only for dic/duc/fac/fer.
@@ -75,16 +68,14 @@ fn allowed_stem(db: &Db, pr: &ParseRecord) -> bool {
         && tvm.voice == Voice::Active
         && tvm.mood == Mood::Imp
         && v.person == 2
-        && v.number == crate::types::Number::S
+        && v.number == Number::S
         && pr.ir.ending.is_empty();
-    if bare_imperative {
-        let stem: &str = pr.stem.trim();
-        let last_three: Option<&str> = stem.get(stem.len().saturating_sub(3)..);
-        let irregular: bool =
-            stem.len() >= 3 && matches!(last_three, Some("dic" | "duc" | "fac" | "fer"));
-        if !irregular {
-            allowed = false;
-        }
+    if bare_imperative
+        && !["dic", "duc", "fac", "fer"]
+            .iter()
+            .any(|end: &&str| pr.stem.trim().ends_with(end))
+    {
+        allowed = false;
     }
 
     let imperative_ok: bool = (tvm.tense == Tense::Pres && v.person == 2)
@@ -120,50 +111,44 @@ fn allowed_stem(db: &Db, pr: &ParseRecord) -> bool {
     allowed
 }
 
-/// The local `"<"` of `Order_Parse_Array`: first-declension pronouns compare
-/// by their variant (set to the pronoun kind by the sweep), the rest by the
-/// inflection order.
-fn local_less(left: &Quality, right: &Quality) -> bool {
-    match (left, right) {
-        (Quality::Pron(l), Quality::Pron(_)) if l.decl.which == 1 => {
-            let Quality::Pron(r) = right else {
-                unreachable!()
-            };
-            l.decl.var < r.decl.var
-        }
-        _ => crate::engine::qual_less(left, right),
-    }
-}
-
-/// The local `Equ` of `Order_Parse_Array`, the equality matching `local_less`.
-fn local_equ(left: &Quality, right: &Quality) -> bool {
-    match (left, right) {
-        (Quality::Pron(l), Quality::Pron(r)) if l.decl.which == 1 => l.decl.var == r.decl.var,
-        _ => left == right,
-    }
-}
-
-/// Ada `Compare` in `Order_Parse_Array`: true when `r` must move before `l`.
-/// Its meaning test is left out: it is reached only for parses of the same
-/// entry, whose meanings are equal.
-fn compare(l: &ParseRecord, r: &ParseRecord) -> bool {
-    let same_entry: bool = r.dict_kind == l.dict_kind && r.mnpc == l.mnpc;
-    r.dict_kind.ord() > l.dict_kind.ord()
-        || (r.dict_kind == l.dict_kind && r.mnpc < l.mnpc)
-        || (same_entry && local_less(&r.ir.qual, &l.ir.qual))
-        || (same_entry
-            && local_equ(&r.ir.qual, &l.ir.qual)
-            && r.ir.ending.len() < l.ir.ending.len())
-        || (same_entry
-            && local_equ(&r.ir.qual, &l.ir.qual)
-            && r.ir.ending.len() == l.ir.ending.len()
-            && crate::engine::qual_less(&r.ir.qual, &l.ir.qual))
-}
-
 /// Ada `Order_Parse_Array`: bubble-sort one run of regular parses with
 /// `compare`, then trim it. Returns the kept parses; sets `trimmed` when any
 /// were dropped.
 fn order_parse_array(db: &Db, run: &[ParseRecord], trimmed: &mut bool) -> Vec<ParseRecord> {
+    /// The local `"<"`: first-declension pronouns compare by their variant
+    /// (set to the pronoun kind by the sweep), the rest by the inflection order.
+    fn local_less(left: &Quality, right: &Quality) -> bool {
+        match (left, right) {
+            (Quality::Pron(l), Quality::Pron(r)) if l.decl.which == 1 => l.decl.var < r.decl.var,
+            _ => crate::engine::qual_less(left, right),
+        }
+    }
+
+    /// The local `Equ`, the equality matching `local_less`.
+    fn local_equ(left: &Quality, right: &Quality) -> bool {
+        match (left, right) {
+            (Quality::Pron(l), Quality::Pron(r)) if l.decl.which == 1 => l.decl.var == r.decl.var,
+            _ => left == right,
+        }
+    }
+
+    /// Ada `Compare`: true when `r` must move before `l`. Its meaning test is
+    /// left out: it is reached only for parses of the same entry, whose
+    /// meanings are equal.
+    fn compare(l: &ParseRecord, r: &ParseRecord) -> bool {
+        let same_entry: bool = r.dict_kind == l.dict_kind && r.mnpc == l.mnpc;
+        r.dict_kind.ord() > l.dict_kind.ord()
+            || (r.dict_kind == l.dict_kind && r.mnpc < l.mnpc)
+            || (same_entry && local_less(&r.ir.qual, &l.ir.qual))
+            || (same_entry
+                && local_equ(&r.ir.qual, &l.ir.qual)
+                && r.ir.ending.len() < l.ir.ending.len())
+            || (same_entry
+                && local_equ(&r.ir.qual, &l.ir.qual)
+                && r.ir.ending.len() == l.ir.ending.len()
+                && crate::engine::qual_less(&r.ir.qual, &l.ir.qual))
+    }
+
     let mut sl: Vec<ParseRecord> = run.to_vec();
     if sl.is_empty() {
         return sl;
@@ -181,26 +166,26 @@ fn order_parse_array(db: &Db, run: &[ParseRecord], trimmed: &mut bool) -> Vec<Pa
         }
     }
 
-    let mut not_only_archaic: bool = false;
-    let mut not_only_uncommon: bool = false;
-    for pr in &sl {
-        if let Some(de) = entry(db, pr) {
-            let ir_age: Age = pr.ir.age;
-            let de_age: Age = de.tran.age;
-            if (ir_age == Age::X || ir_age.ord() > Age::A.ord())
-                && (de_age == Age::X || de_age.ord() > Age::A.ord())
-            {
-                not_only_archaic = true;
-            }
-            let ir_freq: Frequency = pr.ir.freq;
-            let de_freq: Frequency = de.tran.freq;
-            if (ir_freq == Frequency::X || ir_freq.ord() < Frequency::C.ord())
-                && (de_freq == Frequency::X || de_freq.ord() < Frequency::D.ord())
-            {
-                not_only_uncommon = true;
-            }
-        }
-    }
+    // Whether the run has a reading that is not archaic, and one that is not
+    // uncommon, judging both the inflection and the dictionary entry.
+    let readings: Vec<(&ParseRecord, &DictionaryEntry)> = sl
+        .iter()
+        .filter_map(|pr: &ParseRecord| Some((pr, entry(db, pr)?)))
+        .collect();
+    let not_only_archaic: bool =
+        readings
+            .iter()
+            .any(|(pr, de): &(&ParseRecord, &DictionaryEntry)| {
+                (pr.ir.age == Age::X || pr.ir.age.ord() > Age::A.ord())
+                    && (de.tran.age == Age::X || de.tran.age.ord() > Age::A.ord())
+            });
+    let not_only_uncommon: bool =
+        readings
+            .iter()
+            .any(|(pr, de): &(&ParseRecord, &DictionaryEntry)| {
+                (pr.ir.freq == Frequency::X || pr.ir.freq.ord() < Frequency::C.ord())
+                    && (de.tran.freq == Frequency::X || de.tran.freq.ord() < Frequency::D.ord())
+            });
 
     let mut kept: Vec<ParseRecord> = Vec::with_capacity(sl.len());
     for pr in sl {
@@ -216,21 +201,30 @@ fn order_parse_array(db: &Db, run: &[ParseRecord], trimmed: &mut bool) -> Vec<Pa
     kept
 }
 
-/// Ada `Pronoun_Kind_Type'Pos` of a first-declension general pronoun's entry,
-/// or `None` for any other parse.
-fn pronoun_kind(db: &Db, pr: &ParseRecord) -> Option<u8> {
-    if pr.dict_kind != DictionaryKind::General {
-        return None;
-    }
-    match &db.entries.get(pr.mnpc)?.part {
-        PartEntry::Pron(p) if p.decl.which == 1 => Some(p.kind.ord()),
-        _ => None,
-    }
-}
-
 /// Ada `List_Sweep` over one word's parses.
-pub fn list_sweep(db: &Db, input: Vec<ParseRecord>) -> Swept {
-    let mut pa: Vec<ParseRecord> = input;
+#[must_use]
+pub fn list_sweep(db: &Db, mut pa: Vec<ParseRecord>) -> Swept {
+    /// Ada `Pronoun_Kind_Type'Pos` of a first-declension general pronoun's
+    /// entry, or `None` for any other parse.
+    fn pronoun_kind(db: &Db, pr: &ParseRecord) -> Option<u8> {
+        if pr.dict_kind != DictionaryKind::General {
+            return None;
+        }
+        match &db.entries.get(pr.mnpc)?.part {
+            PartEntry::Pron(p) if p.decl.which == 1 => Some(p.kind.ord()),
+            _ => None,
+        }
+    }
+
+    /// Ada `Addons .. Yyy` or a tackon/prefix/suffix quality: a fix or trick line.
+    fn is_fix(pr: &ParseRecord) -> bool {
+        is_addon_kind(pr.dict_kind)
+            || matches!(
+                pr.ir.qual.pos(),
+                PartOfSpeech::Tackon | PartOfSpeech::Prefix | PartOfSpeech::Suffix
+            )
+    }
+
     let mut trimmed: bool = false;
     if pa.is_empty() {
         return Swept { pa, trimmed };
@@ -282,6 +276,7 @@ pub fn list_sweep(db: &Db, input: Vec<ParseRecord>) -> Swept {
 
     // Compress_Loop: drop a parse with the quality and entry of the one before
     // it (fix and trick kinds excepted), or one equal to the parse after it.
+    // `opr` and `pr` are copies because `pa.remove` moves the elements.
     if !pa.is_empty() {
         let mut opr: ParseRecord = pa[0].clone();
         let mut j: usize = 1;
