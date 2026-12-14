@@ -99,6 +99,10 @@ cache (`CACHED=1` reuses it); the Ada steps need gnat/gprbuild on the host.
   `rust_2018_idioms`, and clippy's `undocumented_unsafe_blocks`, `missing_errors_doc`,
   `missing_panics_doc`, `must_use_candidate`, `unwrap_used`), which `make check` turns
   into errors.
+- **Unit tests are doctests by default** (github.com/billsix/runClaudeInContainer
+  `tasks/reference/doctests-by-default.md`): every public item has a runnable example.
+  Plain `#[test]`s remain only in `cabi` (the unsafe boundary's invariants) and in
+  `rust/words-core/tests/` (whole-file regressions against the Ada).
 - **Error strategy (Rust):** hand-written error types, no `thiserror`/`anyhow` (the
   library has no dependencies). The data parsers return `DataError` (file, line,
   message); `Db::load_from_dir` returns `io::Error`, wrapping a `DataError` as

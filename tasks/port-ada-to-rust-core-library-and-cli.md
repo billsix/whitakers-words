@@ -35,8 +35,8 @@ fixtures pass on the Rust CLI, and step 8 (plain-ASCII input normalization) is i
   `tasks/reference/ada-architecture-and-port-rationale.md`.
 
 - **Gates:** `make check` (fmt --check, clippy `-D warnings`, `cargo test`),
-  `make c-smoke`, `make ada-build` + `make ada-test` (the oracle; CI runs only these,
-  via `make -f ada.mk`).
+  `make c-smoke`, `make ada-build` + `make ada-test` (the oracle). CI runs all of them
+  (`.github/workflows/checks.yml`); `make ci-local` runs the CI steps locally.
 
 - **The oracle:** `make ada-build` builds `bin/words` and regenerates the gitignored
   `*.GEN`/`*.SEC` and `WORD.MDV`. The harness pipes `test/<name>/input.txt` through the
@@ -60,9 +60,10 @@ fixtures pass on the Rust CLI, and step 8 (plain-ASCII input normalization) is i
   in the container.
 
 - **Running things in the container:** `make shell-exec CMD=...` cannot take single
-  quotes. Put multi-step commands in a script under the gitignored `rust/target/oracle/`
-  and run `make shell-exec CMD="bash rust/target/oracle/<script>.sh"`. That directory
-  also holds the Ada transcripts of every fixture (`capture.sh` regenerates them).
+  quotes or `$`. Put multi-step commands in a script under the gitignored
+  `rust/target/oracle/` and run `make shell-exec SCRIPT=rust/target/oracle/<script>.sh`.
+  That directory also holds the Ada transcripts of every fixture (`capture.sh`
+  regenerates them).
 
 - **Data facts the loaders are checked against:** 1,797 inflections; 39,335 dictionary
   entries; 79 uniques; addons 29 tackons (18 + 11 packons), 135 prefixes (6 tickons +
