@@ -1,0 +1,6 @@
+# Tracked Markdown that entrypoint/format-markdown.sh leaves alone: one git glob
+# pathspec per line (`**` crosses directories).
+tasks/review/**
+**/elpa/**
+# Upstream-authored (github.com/mk270/whitakers-words); not reformatted here.
+README.md
